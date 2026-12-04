@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>다함께 톡톡 클래스</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;800&display=swap" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+</head>
+<body>
+  <div id="offlineBar" class="offline-bar">📶 인터넷에 다시 연결하는 중이에요</div>
+
+  <!-- 0. 연결 중 -->
+  <section id="screenLoading" class="screen center-screen">
+    <div style="font-size:72px">⏳</div>
+    <p class="sub" id="loadingMsg">준비하고 있어요…</p>
+  </section>
+
+  <!-- 1. 입장코드 (QR 없이 주소만 열었을 때) -->
+  <section id="screenCode" class="screen center-screen hidden">
+    <h1 class="big-title">🔢 우리 반 번호를 눌러요</h1>
+    <p class="sub">칠판에 있는 숫자 4개</p>
+    <div id="codeDots" class="code-dots" aria-live="polite"></div>
+    <p id="codeMsg" class="msg-warn" aria-live="polite"></p>
+    <div class="numpad">
+      <button onclick="pressDigit('1')">1</button><button onclick="pressDigit('2')">2</button><button onclick="pressDigit('3')">3</button>
+      <button onclick="pressDigit('4')">4</button><button onclick="pressDigit('5')">5</button><button onclick="pressDigit('6')">6</button>
+      <button onclick="pressDigit('7')">7</button><button onclick="pressDigit('8')">8</button><button onclick="pressDigit('9')">9</button>
+      <button onclick="clearDigits()" aria-label="모두 지우기">↺</button><button onclick="pressDigit('0')">0</button><button onclick="backDigit()" aria-label="하나 지우기">⌫</button>
+    </div>
+  </section>
+
+  <!-- 2. 내 카드 고르기 -->
+  <section id="screenPick" class="screen center-screen hidden">
+    <h1 class="big-title" id="pickTitle">👋 나를 찾아 눌러요</h1>
+    <p class="sub" id="pickClass"></p>
+    <div id="stuGrid" class="stu-grid"></div>
+  </section>
+
+  <!-- 3. 수업 화면 -->
+  <section id="screenMain" class="screen hidden">
+    <header class="s-header">
+      <span id="connDot" class="conn-dot" aria-hidden="true"></span>
+      <div class="cls" id="className">다함께 톡톡 클래스</div>
+      <div class="me"><span class="emo" id="meIcon"></span><span id="meNick"></span></div>
+      <button class="link-btn" onclick="changeMe()">나 아니에요</button>
+    </header>
+
+    <main class="s-main">
+      <div id="menuArea" class="hidden">
+        <nav id="tabs" class="tabs" aria-label="수업 메뉴"></nav>
+        <div id="chips" class="chips"></div>
+      </div>
+      <button id="backTeacher" class="back-teacher hidden" onclick="followTeacher()">📡 선생님 활동으로 돌아가기</button>
+      <div id="activity"></div>
+    </main>
+
+    <div id="timerFloat" class="timer-float hidden" aria-live="off"></div>
+    <div id="reqBanner" class="req-banner hidden" aria-live="polite"></div>
+
+    <nav id="bottomBar" class="bottom-bar" aria-label="선생님께 알리기">
+      <button class="st-btn yellow" onclick="sendRequest('help')"><span class="emo">🙋</span><span id="lbl_help">도와주세요</span></button>
+      <button class="st-btn green" onclick="sendRequest('done')"><span class="emo">✅</span><span id="lbl_done">다 했어요</span></button>
+      <button class="st-btn blue" onclick="sendRequest('rest')"><span class="emo">🎧</span><span id="lbl_rest">쉬고 싶어요</span></button>
+      <button class="st-btn orange" onclick="sendRequest('device')"><span class="emo">🔧</span><span id="lbl_device">기기가 안 돼요</span></button>
+    </nav>
+  </section>
+
+  <script src="js/firebase-config.js"></script>
+  <script src="js/common.js"></script>
+  <script src="js/student.js"></script>
+</body>
+</html>

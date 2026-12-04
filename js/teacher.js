@@ -1,0 +1,357 @@
+// ===== 교사·보조 화면 =====
+const T = {
+  classId: '', uid: '', role: '', name: '',
+  config: {}, students: {}, menus: {}, items: {},
+  state: {}, timer: {}, pushed: {}, sessions: {}, requests: {},
+  knownSent: new Set(), firstReq: true
+};
+const bag = makeListenerBag();
+const isTeacher = () => T.role === 'teacher';
+const P = sub => `classes/${T.classId}/${sub}`;
+
+function showView(id) {
+  ['viewLogin', 'viewClass', 'viewDash'].forEach(v => $(v).classList.toggle('hidden', v !== id));
+}
+
+// ----- 로그인 -----
+auth.onAuthStateChanged(async user => {
+  if (!user || user.isAnonymous) { showView('viewLogin'); return; }
+  let role = null;
+  try { role = (await db.ref('admins/' + user.uid).once('value')).val(); } catch (e) { role = null; }
+  if (role !== 'teacher' && role !== 'aide') {
+    showView('viewLogin');
+    $('loginErr').textContent = `이 계정은 아직 교사·보조로 등록되지 않았어요. Firebase 콘솔에서 admins/${user.uid} 에 "teacher" 또는 "aide"를 넣어 주세요.`;
+    return;
+  }
+  T.uid = user.uid;
+  T.role = role;
+  T.name = (user.email || '').split('@')[0];
+  const c = getClassIdFromUrl() || localStorage.getItem('tt_teacher_class') || '';
+  if (c) openClass(c); else showView('viewClass');
+});
+
+function login() {
+  const email = $('loginEmail').value.trim(), pw = $('loginPw').value;
+  $('loginErr').textContent = '';
+  if (!email || !pw) { $('loginErr').textContent = '이메일과 비밀번호를 넣어 주세요.'; return; }
+  auth.signInWithEmailAndPassword(email, pw).catch(e => {
+    $('loginErr').textContent = e.code === 'auth/invalid-credential' || e.code === 'auth/wrong-password'
+      ? '이메일 또는 비밀번호가 맞지 않아요.' : '로그인하지 못했어요. (' + e.code + ')';
+  });
+}
+function logout() { bag.offAll(); auth.signOut(); }
+
+// ----- 학급 열기 -----
+function submitClass() { openClass($('classInput').value.trim()); }
+function changeClass() { bag.offAll(); localStorage.removeItem('tt_teacher_class'); $('classInput').value = T.classId; showView('viewClass'); }
+
+async function openClass(c) {
+  $('classErr').textContent = '';
+  if (!isClassIdValid(c)) { showView('viewClass'); $('classErr').textContent = '학급코드 형식이 맞지 않아요.'; return; }
+  try {
+    const snap = await db.ref(`classes/${c}/content/config`).once('value');
+    if (!snap.exists()) { showView('viewClass'); $('classErr').textContent = '그 학급을 찾지 못했어요. 시트에서 「전체 다시 보내기」를 눌렀는지 확인해 주세요.'; return; }
+  } catch (e) { showView('viewClass'); $('classErr').textContent = '읽지 못했어요. (' + (e.code || e.message) + ')'; return; }
+
+  T.classId = c;
+  localStorage.setItem('tt_teacher_class', c);
+  T.knownSent = new Set();
+  T.firstReq = true;
+  bag.offAll();
+  bag.on(P('content/config'), s => { T.config = s.val() || {}; renderHeader(); renderStudents(); });
+  bag.on(P('content/students'), s => { T.students = s.val() || {}; renderStudents(); });
+  bag.on(P('content/menus'), s => { T.menus = s.val() || {}; renderItems(); renderNow(); });
+  bag.on(P('content/items'), s => { T.items = s.val() || {}; renderItems(); renderNow(); });
+  bag.on(P('live/state'), s => { T.state = s.val() || {}; renderNow(); renderItems(); renderToggles(); });
+  bag.on(P('live/timer'), s => { T.timer = s.val() || {}; renderTimer(); });
+  bag.on(P('live/pushed'), s => { T.pushed = s.val() || {}; renderPushList(); renderNow(); });
+  bag.on(P('sessions'), s => { T.sessions = s.val() || {}; renderStudents(); });
+  bag.on(P('requests'), s => { T.requests = s.val() || {}; notifyNewRequests(); renderStudents(); });
+
+  $('controlCol').classList.toggle('hidden', !isTeacher());
+  $('rolePill').textContent = isTeacher() ? '👩‍🏫 교사' : '🤝 지원 인력';
+  renderSoundBtn();
+  renderQr();
+  showView('viewDash');
+}
+
+function renderHeader() {
+  $('tClassName').textContent = T.config.className || '다함께 톡톡 클래스';
+  document.title = (T.config.className || '톡톡 클래스') + ' · ' + (isTeacher() ? '교사' : '보조');
+}
+
+// ----- 활동 순서와 진행 -----
+function sequence() {
+  const out = [];
+  sortedEntries(T.menus).filter(m => m.enabled !== false).forEach(m => {
+    sortedEntries(T.items).filter(i => i.menuId === m.id && i.enabled !== false).forEach(i => out.push(Object.assign({ menuName: m.name, menuIcon: m.icon }, i)));
+  });
+  return out;
+}
+const TYPE_LABEL = { link: '링크', prompt: '프롬프트', guide: '가이드' };
+
+function renderItems() {
+  if (!isTeacher()) return;
+  const seq = sequence();
+  if (!seq.length) { $('itemList').innerHTML = '<p class="muted">시트의 상단메뉴·하위목록에 항목이 없어요.</p>'; return; }
+  let html = '', lastMenu = null, n = 0;
+  seq.forEach(it => {
+    n++;
+    if (it.menuId !== lastMenu) {
+      if (lastMenu !== null) html += '</div>';
+      html += `<div class="menu-group"><div class="mg-title">${esc(it.menuIcon || '📁')} ${esc(it.menuName)}</div>`;
+      lastMenu = it.menuId;
+    }
+    const on = T.state.activeType === 'item' && T.state.activeId === it.id;
+    html += `<button class="item-row ${on ? 'on' : ''}" onclick="setActive('item','${esc(it.id)}')">
+      <span class="num">${n}</span><span>${esc(it.icon || '⭐')} ${esc(it.name)}</span><span class="type">${TYPE_LABEL[it.type] || ''}</span></button>`;
+  });
+  html += '</div>';
+  $('itemList').innerHTML = html;
+}
+
+function renderNow() {
+  if (!isTeacher()) return;
+  const st = T.state;
+  let html = '<div class="t">해제됨</div><div class="m">학생 화면: "선생님을 기다려요"</div>';
+  if (st.activeType === 'item' && T.items[st.activeId]) {
+    const it = T.items[st.activeId];
+    const seq = sequence(), idx = seq.findIndex(i => i.id === st.activeId);
+    html = `<div class="t">${esc(it.icon || '⭐')} ${esc(it.name)}</div><div class="m">${idx >= 0 ? `${idx + 1} / ${seq.length} · ` : ''}${TYPE_LABEL[it.type] || ''}</div>`;
+  } else if (st.activeType === 'push' && T.pushed[st.activeId]) {
+    const p = T.pushed[st.activeId];
+    html = `<div class="t">⚡ ${esc(p.name)}</div><div class="m">즉석 공유 · ${TYPE_LABEL[p.type] || ''}</div>`;
+  }
+  $('nowCard').innerHTML = html;
+}
+
+function setActive(type, id) {
+  if (!isTeacher()) return;
+  db.ref(P('live/state')).update({ activeType: id ? type : 'none', activeId: id || '', updatedAt: TS })
+    .catch(e => toast('바꾸지 못했어요: ' + e.code));
+}
+function clearActive() { setActive('none', ''); }
+function move(step) {
+  if (!isTeacher()) return;
+  const seq = sequence();
+  if (!seq.length) return;
+  const idx = T.state.activeType === 'item' ? seq.findIndex(i => i.id === T.state.activeId) : -1;
+  const next = idx < 0 ? (step > 0 ? 0 : seq.length - 1) : idx + step;
+  if (next < 0 || next >= seq.length) { toast(step > 0 ? '마지막 활동이에요.' : '첫 번째 활동이에요.'); return; }
+  setActive('item', seq[next].id);
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { closeQr(); return; }
+  if (!isTeacher() || $('viewDash').classList.contains('hidden')) return;
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (['ArrowRight', 'ArrowDown', 'PageDown'].includes(e.key)) { e.preventDefault(); move(1); }
+  else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); move(-1); }
+});
+
+// ----- 수업 옵션 -----
+function renderToggles() {
+  const on = T.state.showMenu === true;
+  $('menuToggle').textContent = on ? 'ON' : 'OFF';
+  $('menuToggle').classList.toggle('on', on);
+}
+function toggleMenu() {
+  if (!isTeacher()) return;
+  db.ref(P('live/state')).update({ showMenu: !(T.state.showMenu === true), updatedAt: TS });
+}
+
+// ----- 즉석 보내기 -----
+function renderPushForm() {
+  const isPrompt = $('pushType').value === 'prompt';
+  $('pushUrlBox').classList.toggle('hidden', isPrompt);
+  $('pushPromptBox').classList.toggle('hidden', !isPrompt);
+}
+function sendPush() {
+  if (!isTeacher()) return;
+  const type = $('pushType').value;
+  const name = $('pushTitle').value.trim();
+  const url = safeUrl($('pushUrl').value);
+  const prompt = $('pushPrompt').value.trim();
+  if (!name) { toast('제목을 넣어 주세요.'); return; }
+  if (type === 'link' && !url) { toast('https:// 로 시작하는 주소를 넣어 주세요.'); return; }
+  if (type === 'prompt' && !prompt) { toast('복사할 문장을 넣어 주세요.'); return; }
+  const ref = db.ref(P('live/pushed')).push();
+  ref.set({ name, type, url: type === 'link' ? url : '', prompt: type === 'prompt' ? prompt : '', createdAt: TS })
+    .then(() => {
+      setActive('push', ref.key);
+      $('pushTitle').value = ''; $('pushUrl').value = ''; $('pushPrompt').value = '';
+      toast('⚡ 우리 반에 보냈어요.');
+    })
+    .catch(e => toast('보내지 못했어요: ' + e.code));
+}
+function renderPushList() {
+  const list = Object.entries(T.pushed || {}).map(([id, v]) => Object.assign({ id }, v)).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  $('pushList').innerHTML = list.map(p => `<div class="row" style="justify-content:space-between;border-top:1px solid #E2E8F0;padding-top:6px;margin-top:6px">
+      <span>⚡ ${esc(p.name)} <span class="muted">${TYPE_LABEL[p.type] || ''}</span></span>
+      <span class="row"><button class="btn" onclick="setActive('push','${esc(p.id)}')">다시 띄우기</button>
+      <button class="btn btn-danger" onclick="deletePush('${esc(p.id)}')">삭제</button></span></div>`).join('');
+}
+function deletePush(id) {
+  if (!isTeacher()) return;
+  if (T.state.activeType === 'push' && T.state.activeId === id) clearActive();
+  db.ref(P('live/pushed/' + id)).remove();
+}
+
+// ----- 타이머 -----
+const timerRef = () => db.ref(P('live/timer'));
+function renderTimer() {
+  if (!isTeacher()) return;
+  renderPie($('tTimer'), T.timer, 120);
+  const st = (T.timer || {}).status;
+  $('pauseBtn').textContent = st === 'running' ? '⏸ 멈춤' : '▶ 시작';
+}
+function startTimer(sec) {
+  if (!isTeacher()) return;
+  timerRef().set({ status: 'running', durationSec: sec, remainingSec: sec, endTime: serverNow() + sec * 1000 });
+}
+function startCustom() {
+  const m = parseInt($('customMin').value, 10);
+  if (!m || m < 1) { toast('몇 분인지 넣어 주세요.'); return; }
+  startTimer(Math.min(m, 120) * 60);
+}
+function togglePause() {
+  if (!isTeacher()) return;
+  const t = T.timer || {}, now = serverNow();
+  if (t.status === 'running') {
+    timerRef().update({ status: 'paused', remainingSec: Math.max(0, Math.ceil((t.endTime - now) / 1000)), endTime: 0 });
+  } else if ((t.status === 'paused' || t.status === 'idle') && (t.remainingSec || 0) > 0) {
+    timerRef().update({ status: 'running', durationSec: t.durationSec || t.remainingSec, endTime: now + t.remainingSec * 1000 });
+  } else {
+    startTimer(t.durationSec || 300);
+  }
+}
+function adjustTimer(delta) {
+  if (!isTeacher()) return;
+  const t = T.timer || {}, now = serverNow();
+  if (t.status === 'running') {
+    const rem = Math.max(0, Math.ceil((t.endTime - now) / 1000) + delta);
+    timerRef().update({ durationSec: Math.max(t.durationSec || 60, rem), remainingSec: rem, endTime: now + rem * 1000 });
+  } else {
+    const rem = Math.max(0, (t.remainingSec || 0) + delta);
+    timerRef().update({ status: t.status || 'idle', remainingSec: rem, durationSec: Math.max(rem, 60) });
+  }
+}
+function resetTimer() {
+  if (!isTeacher()) return;
+  const d = (T.timer || {}).durationSec || 300;
+  timerRef().set({ status: 'idle', durationSec: d, remainingSec: d, endTime: 0 });
+}
+
+// ----- 학생 현황과 요청 처리 -----
+function onlineSids() {
+  const set = new Set();
+  Object.values(T.sessions || {}).forEach(s => { if (s && s.online && s.sid) set.add(s.sid); });
+  return set;
+}
+function ago(ms) {
+  if (!ms) return '';
+  const sec = Math.max(0, Math.floor((serverNow() - ms) / 1000));
+  return sec < 60 ? `${sec}초 전` : `${Math.floor(sec / 60)}분 ${sec % 60}초 전`;
+}
+const REQ_STATUS_TEXT = { sent: '새 요청', seen: '봤어요', coming: '가는 중', solved: '해결됨' };
+
+function renderStudents() {
+  if ($('viewDash').classList.contains('hidden')) return;
+  const online = onlineSids();
+  const list = sortedEntries(T.students);
+  $('onlineCount').textContent = list.filter(s => online.has(s.id)).length;
+  $('totalCount').textContent = list.length;
+  // 요청이 있는 학생을 앞으로
+  list.sort((a, b) => (T.requests[b.id] ? 1 : 0) - (T.requests[a.id] ? 1 : 0));
+  $('stuPanel').innerHTML = list.map(st => {
+    const on = online.has(st.id);
+    const r = T.requests[st.id];
+    let req = '';
+    if (r && REQUEST_TYPES[r.type]) {
+      const def = REQUEST_TYPES[r.type];
+      const btns = [];
+      if (r.status === 'sent') btns.push(`<button class="btn" onclick="setReq('${esc(st.id)}','seen')">👀 봤어요</button>`);
+      if (r.status === 'sent' || r.status === 'seen') btns.push(`<button class="btn" onclick="setReq('${esc(st.id)}','coming')">🏃 가는 중</button>`);
+      if (r.status !== 'solved') btns.push(`<button class="btn btn-primary" onclick="solveReq('${esc(st.id)}')">✅ 해결</button>`);
+      req = `<div class="t-req req-${def.cls}">
+        <div class="what">${def.icon} ${esc(requestLabel(T.config, r.type))}</div>
+        <div class="meta">${REQ_STATUS_TEXT[r.status] || ''} · ${ago(r.sentAt)}${r.handler ? ' · ' + esc(r.handler) : ''}</div>
+        <div class="row">${btns.join('')}</div></div>`;
+    }
+    return `<div class="t-stu ${on ? '' : 'offline'} ${r ? 'has-req' : ''}">
+      <div class="top"><span class="emo">${esc(st.icon || '🙂')}</span><span class="nick">${esc(st.nick || st.id)}</span>
+      <span class="conn-dot ${on ? 'on' : ''}" title="${on ? '접속 중' : '미접속'}"></span></div>
+      ${on ? '' : '<div class="off">미접속</div>'}${req}</div>`;
+  }).join('') || '<p class="muted">학생명단 시트가 비어 있어요.</p>';
+}
+setInterval(() => { if (Object.keys(T.requests || {}).length) renderStudents(); renderTimer(); }, 1000);
+
+function setReq(sid, status) {
+  db.ref(P('requests/' + sid)).update({ status, handler: T.name, updatedAt: TS })
+    .catch(e => toast('바꾸지 못했어요: ' + e.code));
+}
+async function solveReq(sid) {
+  const r = T.requests[sid];
+  if (!r) return;
+  const st = T.students[sid] || {};
+  try {
+    await db.ref(P('logs')).push({
+      sid, nick: st.nick || '', type: r.type, sentAt: r.sentAt || null,
+      seenBy: T.name, solvedAt: TS
+    });
+    await db.ref(P('requests/' + sid)).update({ status: 'solved', handler: T.name, updatedAt: TS });
+    // 학생 화면에 "해결했어요"가 잠깐 보인 뒤 지워짐 (학생이 먼저 지울 수도 있음)
+    setTimeout(() => {
+      const cur = T.requests[sid];
+      if (cur && cur.status === 'solved') db.ref(P('requests/' + sid)).remove().catch(() => {});
+    }, 5000);
+  } catch (e) {
+    toast('처리하지 못했어요: ' + e.code);
+  }
+}
+function notifyNewRequests() {
+  let fresh = 0;
+  Object.entries(T.requests || {}).forEach(([sid, r]) => {
+    if (!r || r.status !== 'sent') return;
+    const key = sid + ':' + r.sentAt;
+    if (!T.knownSent.has(key)) {
+      T.knownSent.add(key);
+      if (!T.firstReq) fresh++;
+    }
+  });
+  T.firstReq = false;
+  if (fresh) { playNotes([880, 1174.66], 0.12); toast('🙋 새 요청이 왔어요'); }
+}
+
+// ----- 소리 -----
+function renderSoundBtn() { $('soundBtn').textContent = soundOn ? '🔔 알림음 켬' : '🔕 알림음 끔'; }
+function toggleSound() { setSound(!soundOn); renderSoundBtn(); if (soundOn) playNotes([523.25, 659.25], 0.12); }
+
+// ----- QR -----
+function studentUrl() {
+  const u = new URL('index.html', location.href);
+  u.search = '?c=' + encodeURIComponent(T.classId);
+  return u.toString();
+}
+function entryCode() { const m = T.classId.match(/-(\d{4})$/); return m ? m[1] : '—'; }
+function renderQr() {
+  const url = studentUrl();
+  $('qrSmall').innerHTML = '';
+  if (window.QRCode) new QRCode($('qrSmall'), { text: url, width: 140, height: 140, correctLevel: QRCode.CorrectLevel.M });
+  else $('qrSmall').textContent = 'QR 라이브러리를 불러오지 못했어요.';
+  $('studentUrl').textContent = url;
+  $('entryCode').textContent = entryCode();
+}
+function openQr() {
+  const size = Math.floor(Math.min(window.innerHeight * 0.75, window.innerWidth * 0.85) - 48);
+  $('qrBig').innerHTML = '';
+  if (window.QRCode) new QRCode($('qrBig'), { text: studentUrl(), width: size, height: size, correctLevel: QRCode.CorrectLevel.M });
+  $('qrClassName').textContent = T.config.className || '다함께 톡톡 클래스';
+  $('qrEntryCode').textContent = entryCode();
+  $('qrOverlay').classList.remove('hidden');
+}
+function closeQr() { $('qrOverlay').classList.add('hidden'); }
+async function copyUrl() { toast((await copyText(studentUrl())) ? '📋 주소를 복사했어요.' : '복사하지 못했어요.'); }
+
+watchConnection($('connDot'));

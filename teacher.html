@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>톡톡 클래스 · 교사</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;800&display=swap" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body class="teacher">
+  <div id="offlineBar" class="offline-bar">📶 다시 연결하는 중</div>
+
+  <!-- 로그인 -->
+  <section id="viewLogin" class="hidden">
+    <div class="login-box">
+      <h1>👩‍🏫 교사·보조 로그인</h1>
+      <p class="muted">Firebase에 등록한 이메일 계정으로 로그인하세요.</p>
+      <label class="label" for="loginEmail">이메일</label>
+      <input id="loginEmail" class="field" type="email" autocomplete="username" />
+      <label class="label" for="loginPw">비밀번호</label>
+      <input id="loginPw" class="field" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')login()" />
+      <div class="row" style="margin-top:14px"><button class="btn btn-primary" onclick="login()">로그인</button></div>
+      <div id="loginErr" class="err"></div>
+    </div>
+  </section>
+
+  <!-- 학급 선택 -->
+  <section id="viewClass" class="hidden">
+    <div class="login-box">
+      <h1>🏫 학급코드</h1>
+      <p class="muted">시트 메뉴 「톡톡 클래스 → 학생 접속 주소 보기」에 나오는 코드 (예: tokclass-4821)</p>
+      <input id="classInput" class="field" placeholder="tokclass-0000" onkeydown="if(event.key==='Enter')submitClass()" />
+      <div class="row" style="margin-top:14px">
+        <button class="btn btn-primary" onclick="submitClass()">열기</button>
+        <button class="btn" onclick="logout()">로그아웃</button>
+      </div>
+      <div id="classErr" class="err"></div>
+    </div>
+  </section>
+
+  <!-- 대시보드 -->
+  <section id="viewDash" class="hidden">
+    <header class="t-header">
+      <span id="connDot" class="conn-dot"></span>
+      <span class="cls" id="tClassName">다함께 톡톡 클래스</span>
+      <span class="pill">👥 접속 <b id="onlineCount">0</b>/<span id="totalCount">0</span></span>
+      <span class="pill" id="rolePill"></span>
+      <span class="grow"></span>
+      <button class="btn" id="soundBtn" onclick="toggleSound()"></button>
+      <button class="btn" onclick="changeClass()">학급 바꾸기</button>
+      <button class="btn" onclick="logout()">로그아웃</button>
+    </header>
+
+    <div class="t-layout">
+      <!-- 왼쪽: 진행 제어 (교사만) -->
+      <div id="controlCol">
+        <div class="panel">
+          <h3>📡 지금 학생 화면</h3>
+          <div id="nowCard" class="now-card"></div>
+          <div class="nav-row">
+            <button class="btn btn-dark" onclick="move(-1)">‹ 이전</button>
+            <button class="btn" onclick="clearActive()">해제</button>
+            <button class="btn btn-dark" onclick="move(1)">다음 ›</button>
+          </div>
+          <p class="muted" style="margin:8px 0 0">키보드 ← → 또는 발표 리모컨으로 넘길 수 있어요.</p>
+        </div>
+
+        <div class="panel">
+          <h3>⏱️ 실습 타이머</h3>
+          <div class="timer-wrap">
+            <div id="tTimer"></div>
+            <div>
+              <div class="row">
+                <button class="btn" onclick="startTimer(180)">3분</button>
+                <button class="btn" onclick="startTimer(300)">5분</button>
+                <button class="btn" onclick="startTimer(600)">10분</button>
+                <button class="btn" onclick="startTimer(900)">15분</button>
+              </div>
+              <div class="row" style="margin-top:8px">
+                <input id="customMin" class="field" type="number" min="1" max="120" placeholder="분" style="width:80px" />
+                <button class="btn" onclick="startCustom()">시작</button>
+                <button class="btn" onclick="adjustTimer(-60)">−1분</button>
+                <button class="btn" onclick="adjustTimer(60)">+1분</button>
+              </div>
+              <div class="row" style="margin-top:8px">
+                <button class="btn btn-primary" id="pauseBtn" onclick="togglePause()">▶ 시작</button>
+                <button class="btn" onclick="resetTimer()">초기화(숨기기)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h3>🧭 수업 옵션</h3>
+          <div class="switch"><span>학생 메뉴 표시 <span class="muted">(끄면 지금 활동 하나만 크게)</span></span><button class="btn" id="menuToggle" onclick="toggleMenu()"></button></div>
+        </div>
+
+        <div class="panel">
+          <h3>📚 활동 순서 <span class="muted">(누르면 학생 화면에 띄워요)</span></h3>
+          <div id="itemList"></div>
+        </div>
+
+        <div class="panel">
+          <h3>⚡ 목록에 없는 것 바로 보내기</h3>
+          <label class="label">종류</label>
+          <select id="pushType" class="field" onchange="renderPushForm()">
+            <option value="link">링크</option>
+            <option value="prompt">프롬프트(복사용 문장)</option>
+          </select>
+          <label class="label">제목 (짧게)</label>
+          <input id="pushTitle" class="field" maxlength="30" placeholder="예: 오늘의 노래" />
+          <div id="pushUrlBox"><label class="label">주소</label><input id="pushUrl" class="field" placeholder="https://" /></div>
+          <div id="pushPromptBox" class="hidden"><label class="label">복사할 문장</label><textarea id="pushPrompt" class="field"></textarea></div>
+          <div class="row" style="margin-top:10px"><button class="btn btn-primary" onclick="sendPush()">우리 반에 보내기</button></div>
+          <div id="pushList" style="margin-top:10px"></div>
+        </div>
+      </div>
+
+      <!-- 오른쪽: 학생 현황 (교사·보조) -->
+      <div>
+        <div class="panel">
+          <h3>🙋 학생 현황</h3>
+          <div id="stuPanel" class="stu-panel-grid"></div>
+        </div>
+        <div class="panel" id="qrPanel">
+          <h3>📱 학생 접속 QR <span class="muted">(누르면 크게)</span></h3>
+          <div class="row" style="align-items:flex-start;gap:16px">
+            <div id="qrSmall" class="qr-small" onclick="openQr()" title="크게 보기"></div>
+            <div>
+              <div class="muted">입장코드 (QR 없이 주소만 열었을 때)</div>
+              <div id="entryCode" style="font-size:32px;font-weight:800;letter-spacing:4px"></div>
+              <div class="muted" id="studentUrl" style="word-break:break-all;margin-top:6px"></div>
+              <button class="btn" style="margin-top:8px" onclick="copyUrl()">주소 복사</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- QR 전체 화면 -->
+  <div id="qrOverlay" class="qr-overlay hidden" onclick="if(event.target===this)closeQr()">
+    <button class="btn close" onclick="closeQr()">축소(닫기) ✕</button>
+    <div class="cls" id="qrClassName"></div>
+    <div id="qrBig" class="qr-big" onclick="closeQr()"></div>
+    <div style="font-size:22px">📷 카메라로 찍으면 바로 들어와요 · 입장코드 <b id="qrEntryCode"></b></div>
+  </div>
+
+  <script src="js/firebase-config.js"></script>
+  <script src="js/common.js"></script>
+  <script src="js/teacher.js"></script>
+</body>
+</html>
