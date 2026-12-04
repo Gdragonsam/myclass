@@ -33,8 +33,8 @@
   <section id="viewClass" class="hidden">
     <div class="login-box">
       <h1>🏫 학급코드</h1>
-      <p class="muted">시트 메뉴 「톡톡 클래스 → 학생 접속 주소 보기」에 나오는 코드 (예: tokclass-4821)</p>
-      <input id="classInput" class="field" placeholder="tokclass-0000" onkeydown="if(event.key==='Enter')submitClass()" />
+      <p class="muted">시트 메뉴 「톡톡 클래스 → 학생 접속 주소 보기」에 나오는 코드 (예: myclass-4821)</p>
+      <input id="classInput" class="field" placeholder="myclass-0000" onkeydown="if(event.key==='Enter')submitClass()" />
       <div class="row" style="margin-top:14px">
         <button class="btn btn-primary" onclick="submitClass()">열기</button>
         <button class="btn" onclick="logout()">로그아웃</button>
@@ -51,10 +51,16 @@
       <span class="pill">👥 접속 <b id="onlineCount">0</b>/<span id="totalCount">0</span></span>
       <span class="pill" id="rolePill"></span>
       <span class="grow"></span>
+      <button class="btn btn-black" id="blackBtn" onclick="toggleBlackout()" title="키보드 B 또는 . 키">⬛ 학생 화면 끄기 (주목)</button>
       <button class="btn" id="soundBtn" onclick="toggleSound()"></button>
       <button class="btn" onclick="changeClass()">학급 바꾸기</button>
       <button class="btn" onclick="logout()">로그아웃</button>
     </header>
+
+    <div id="blackBanner" class="black-banner hidden" role="status">
+      <span>⬛ 지금 학생 화면이 모두 검정색이에요. 학생들이 선생님을 보고 있어요.</span>
+      <button class="btn" onclick="toggleBlackout()">🔆 학생 화면 다시 켜기</button>
+    </div>
 
     <div class="t-layout">
       <!-- 왼쪽: 진행 제어 (교사만) -->
@@ -67,7 +73,7 @@
             <button class="btn" onclick="clearActive()">해제</button>
             <button class="btn btn-dark" onclick="move(1)">다음 ›</button>
           </div>
-          <p class="muted" style="margin:8px 0 0">키보드 ← → 또는 발표 리모컨으로 넘길 수 있어요.</p>
+          <p class="muted" style="margin:8px 0 0">키보드 ← → 또는 발표 리모컨으로 넘겨요. B 키(또는 . 키)를 누르면 학생 화면이 검정색이 돼요.</p>
         </div>
 
         <div class="panel">

@@ -180,12 +180,28 @@ function renderLabels() {
 
 // ----- 교사가 활동을 바꿨을 때 -----
 function activeKey() { return `${S.state.activeType || 'none'}:${S.state.activeId || ''}`; }
+function applyBlackout() {
+  const on = S.state.blackout === true;
+  const el = $('blackout');
+  el.classList.toggle('show', on);
+  el.setAttribute('aria-hidden', on ? 'false' : 'true');
+  window.SILENCE = on; // 검정 화면일 때는 알림음도 내지 않음
+  if (on && document.activeElement) document.activeElement.blur();
+}
+// 검정 화면에서는 누르기·스크롤이 아래로 전달되지 않게
+['touchstart', 'touchmove', 'wheel', 'keydown'].forEach(ev => {
+  document.addEventListener(ev, e => {
+    if (S.state.blackout === true) { e.preventDefault(); e.stopPropagation(); }
+  }, { capture: true, passive: false });
+});
+
 function onStateChange() {
+  applyBlackout();
   const key = activeKey();
   if (S.lastActiveKey !== null && key !== S.lastActiveKey) {
     S.localItem = ''; // 선생님을 따라가기
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    if (S.state.activeType !== 'none') playNotes([660, 880], 0.12);
+    if (S.state.activeType !== 'none' && S.state.blackout !== true) playNotes([660, 880], 0.12);
   }
   S.lastActiveKey = key;
   renderMain();

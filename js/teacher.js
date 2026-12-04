@@ -148,10 +148,27 @@ document.addEventListener('keydown', e => {
   if (e.altKey || e.ctrlKey || e.metaKey) return;
   if (['ArrowRight', 'ArrowDown', 'PageDown'].includes(e.key)) { e.preventDefault(); move(1); }
   else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); move(-1); }
+  else if (['b', 'B', 'ㅠ', '.'].includes(e.key)) { e.preventDefault(); toggleBlackout(); } // 발표 리모컨의 '화면 끄기' 버튼도 보통 B나 . 키
 });
 
 // ----- 수업 옵션 -----
+function renderBlackout() {
+  const on = T.state.blackout === true;
+  $('blackBtn').classList.toggle('on', on);
+  $('blackBtn').textContent = on ? '🔆 학생 화면 다시 켜기' : '⬛ 학생 화면 끄기 (주목)';
+  $('blackBtn').classList.toggle('hidden', !isTeacher());
+  $('blackBanner').classList.toggle('hidden', !on);
+}
+function toggleBlackout() {
+  if (!isTeacher()) return;
+  const next = !(T.state.blackout === true);
+  db.ref(P('live/state')).update({ blackout: next, updatedAt: TS })
+    .then(() => toast(next ? '⬛ 학생 화면을 껐어요. 설명이 끝나면 다시 켜 주세요.' : '🔆 학생 화면을 다시 켰어요.'))
+    .catch(e => toast('바꾸지 못했어요: ' + e.code));
+}
+
 function renderToggles() {
+  renderBlackout();
   const on = T.state.showMenu === true;
   $('menuToggle').textContent = on ? 'ON' : 'OFF';
   $('menuToggle').classList.toggle('on', on);

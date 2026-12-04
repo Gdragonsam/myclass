@@ -85,7 +85,7 @@ function unlockAudio() {
 document.addEventListener('pointerdown', unlockAudio, { passive: true });
 function playNotes(notes, gap) {
   gap = gap || 0.16;
-  if (!soundOn) return;
+  if (!soundOn || window.SILENCE) return;
   unlockAudio();
   if (!audioCtx) return;
   const t0 = audioCtx.currentTime;

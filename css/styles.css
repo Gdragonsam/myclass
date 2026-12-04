@@ -192,6 +192,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .big-btn { font-size: 24px; }
 }
 
+/* 주목 모드: 학생 화면 전체를 검정으로 */
+.blackout {
+  position: fixed; inset: 0; z-index: 1000; background: #000;
+  opacity: 0; pointer-events: none; transition: opacity .35s ease;
+}
+.blackout.show { opacity: 1; pointer-events: auto; touch-action: none; cursor: none; }
+
 /* ===== 교사·보조 화면 ===== */
 body.teacher { font-size: 16px; }
 .t-header {
@@ -253,6 +260,13 @@ textarea.field { min-height: 80px; resize: vertical; }
 .t-req .row .btn { min-height: 40px; font-size: 14px; padding: 0 10px; }
 .t-stu.has-req { box-shadow: 0 0 0 3px #FDE68A; }
 
+.btn-black { background: #000; border-color: #000; color: #fff; }
+.btn-black:hover { background: #1f2937; }
+.btn-black.on { background: #F59E0B; border-color: #F59E0B; color: #111827; }
+.black-banner {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between;
+  background: #111827; color: #fff; padding: 12px 20px; font-weight: 800; font-size: 17px;
+}
 .qr-small { cursor: zoom-in; display: inline-block; padding: 8px; background: #fff; border: 1px solid #E2E8F0; border-radius: 12px; }
 .qr-small img, .qr-small canvas { display: block; }
 .qr-overlay {
