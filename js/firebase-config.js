@@ -3,7 +3,7 @@ const FIREBASE_CONFIG = {
   apiKey: "AIzaSyBQt1iDqhe1OpF9lS_HK9SPezt1jET5jEA",
   authDomain: "myclass-d7215.firebaseapp.com",
   databaseURL: "https://myclass-d7215-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "myclass-d7215",
+  projectId: "myclass-1234",
   appId: "1:476518742872:web:09e18b907d51c80572432d"
 };
 
