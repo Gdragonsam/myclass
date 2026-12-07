@@ -2,7 +2,8 @@
 const S = {
   classId: '', uid: '', sid: '',
   config: {}, students: {}, menus: {}, items: {},
-  state: {}, timer: {}, pushed: {},
+  state: {}, timer: {}, pushed: {}, focus: {},
+  focusWasOn: false, lastFocusMsg: '', lastTts: null,
   request: null,
   menuTab: '', localItem: '', guideIdx: {},
   lastActiveKey: null, lastCardKey: '',
@@ -13,13 +14,21 @@ const bag = makeListenerBag();
 let reqRefOff = null;
 
 // ----- 시작: 익명 로그인 → 학급 찾기 -----
+// 교사 화면 안의 미리보기(?preview=1): 학생 화면을 그대로 보여 주되 아무것도 기록하지 않고 소리도 내지 않음
+const PREVIEW = new URLSearchParams(location.search).get('preview') === '1';
+if (PREVIEW) document.documentElement.classList.add('is-preview');
+
 auth.onAuthStateChanged(user => {
-  if (!user) return;
+  if (!user) {
+    // 같은 브라우저에 교사가 로그인해 있으면 그 계정을 그대로 쓰고(교사 로그아웃 방지), 없을 때만 익명 로그인
+    if (!PREVIEW) auth.signInAnonymously().catch(() => {
+      $('loadingMsg').textContent = '연결할 수 없어요. 인터넷을 확인하고 새로고침해 주세요.';
+    });
+    else $('loadingMsg').textContent = '교사 로그인이 필요해요.';
+    return;
+  }
   S.uid = user.uid;
   start();
-});
-auth.signInAnonymously().catch(() => {
-  $('loadingMsg').textContent = '연결할 수 없어요. 인터넷을 확인하고 새로고침해 주세요.';
 });
 
 let started = false;
@@ -75,7 +84,7 @@ async function enterClass(c, fromSaved) {
     return false;
   }
   S.classId = c;
-  localStorage.setItem('tt_class', c);
+  if (!PREVIEW) localStorage.setItem('tt_class', c);
   listenClass();
   return true;
 }
@@ -84,14 +93,19 @@ const P = sub => `classes/${S.classId}/${sub}`;
 
 function listenClass() {
   bag.offAll();
-  bag.on(P('content/config'), s => { S.config = s.val() || {}; renderLabels(); renderMain(); });
+  bag.on(P('content/config'), s => { S.config = s.val() || {}; renderLabels(); onStateChange(); });
   bag.on(P('content/menus'), s => { S.menus = s.val() || {}; renderMain(); });
-  bag.on(P('content/items'), s => { S.items = s.val() || {}; renderMain(); });
+  bag.on(P('content/items'), s => { S.items = s.val() || {}; renderMain(); applyFocus(); });
   bag.on(P('live/state'), s => { S.state = s.val() || {}; onStateChange(); });
   bag.on(P('live/timer'), s => { S.timer = s.val() || {}; tickTimer(); });
   bag.on(P('live/pushed'), s => { S.pushed = s.val() || {}; renderMain(); });
+  bag.on(P('live/focus'), s => { S.focus = s.val() || {}; applyFocus(); });
   bag.on(P('content/students'), s => {
     S.students = s.val() || {};
+    if (PREVIEW) {
+      if (!S.studentsLoaded) { S.studentsLoaded = true; startPreview(); }
+      return;
+    }
     if (!S.studentsLoaded) {
       S.studentsLoaded = true;
       const saved = localStorage.getItem('tt_sid_' + S.classId);
@@ -165,8 +179,19 @@ function leaveSession() {
   S.request = null;
   renderRequest();
 }
+function startPreview() {
+  S.sid = '__preview__';
+  window.MUTED = true;
+  $('meIcon').textContent = '👀';
+  $('meNick').textContent = '미리보기';
+  renderMain();
+  applyFocus();
+  showScreen('screenMain');
+}
 function renderMe() {
+  if (PREVIEW) return;
   const me = S.students[S.sid] || {};
+  window.MUTED = me.mute === true; // 학생명단 시트의 '소리끄기'가 켜진 학생은 이 기기에서 소리·음성 없음
   $('meIcon').textContent = me.icon || '🙂';
   $('meNick').textContent = me.nick || '';
 }
@@ -195,8 +220,41 @@ function applyBlackout() {
   }, { capture: true, passive: false });
 });
 
+// ----- 음성 읽어주기 -----
+function ttsOn() {
+  const v = S.state.tts !== undefined ? S.state.tts : S.config.tts;
+  return v === true && !window.MUTED && ttsAvailable();
+}
+function readCard() {
+  const it = S.currentItem;
+  if (!it) return;
+  const parts = [it.name, it.note, it.tip ? '조심해요. ' + it.tip : ''].filter(Boolean);
+  speak(parts.join('. '));
+}
+
+// ----- 집중 모드 -----
+function applyFocus() {
+  const on = S.focus.on === true && !!S.sid;
+  const layer = $('focusLayer');
+  layer.classList.toggle('show', on);
+  layer.setAttribute('aria-hidden', on ? 'false' : 'true');
+  if (on) {
+    const id = S.focus.itemId || '';
+    const item = id && S.items[id] ? Object.assign({ id }, S.items[id]) : null;
+    renderFocusBoard($('focusBoard'), { item, slideIndex: S.focus.slideIndex, message: S.focus.message, timer: S.timer, timerSize: 240 });
+    const msg = S.focus.message || FOCUS_DEFAULT_MSG;
+    if ((!S.focusWasOn || msg !== S.lastFocusMsg) && ttsOn()) speak(msg);
+    if (!S.focusWasOn && document.activeElement) document.activeElement.blur();
+    S.lastFocusMsg = msg;
+  }
+  S.focusWasOn = on;
+}
+
 function onStateChange() {
   applyBlackout();
+  const ttsNow = ttsOn();
+  if (S.lastTts === true && !ttsNow) stopSpeak(); // 교사가 TTS를 끄면 바로 멈춤
+  S.lastTts = ttsNow;
   const key = activeKey();
   if (S.lastActiveKey !== null && key !== S.lastActiveKey) {
     S.localItem = ''; // 선생님을 따라가기
@@ -291,6 +349,7 @@ function renderCard(item, isTeacher) {
     html += `<button class="big-btn" onclick="openLink()">▶ 활동 시작하기</button>`;
   }
   if (item.tip) html += `<div class="tip">⚠️ ${esc(item.tip)}</div>`;
+  if (ttsOn()) html += `<button class="tts-btn" onclick="readCard()">🔊 들어보기</button>`;
   html += `</div>`;
   box.innerHTML = html;
   S.currentItem = item;
@@ -324,6 +383,10 @@ function guideStep(d) {
 
 // ----- 타이머 -----
 function tickTimer() {
+  if (S.focus.on === true && S.sid) {
+    const id = S.focus.itemId || '';
+    renderFocusBoard($('focusBoard'), { item: id && S.items[id] ? Object.assign({ id }, S.items[id]) : null, slideIndex: S.focus.slideIndex, message: S.focus.message, timer: S.timer, timerSize: 240 });
+  }
   const el = $('timerFloat');
   const info = timerInfo(S.timer);
   if (info.status === 'idle') { el.classList.add('hidden'); return; }
@@ -338,7 +401,7 @@ setInterval(tickTimer, 500);
 
 // ----- 상태 버튼과 요청 응답 -----
 function sendRequest(type) {
-  if (!S.sid) return;
+  if (!S.sid || PREVIEW) return;
   if (Date.now() < S.debounceUntil) return;
   S.debounceUntil = Date.now() + 1500;
   $('bottomBar').classList.add('locked');
@@ -361,6 +424,7 @@ function onRequest(val) {
   S.request = val;
   if (val && prev && prev.status !== val.status && (val.status === 'seen' || val.status === 'coming' || val.status === 'solved')) {
     playNotes(val.status === 'solved' ? [784, 988, 1175] : [880, 1047], 0.12);
+    if (ttsOn()) speak(STATUS_TEXT[val.status]('').replace(/[^\p{L}\p{N}\s!.,]/gu, '').trim());
   }
   clearTimeout(S.solvedTimer);
   if (val && val.status === 'solved') {

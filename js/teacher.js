@@ -2,7 +2,7 @@
 const T = {
   classId: '', uid: '', role: '', name: '',
   config: {}, students: {}, menus: {}, items: {},
-  state: {}, timer: {}, pushed: {}, sessions: {}, requests: {},
+  state: {}, timer: {}, pushed: {}, sessions: {}, requests: {}, focus: {},
   knownSent: new Set(), firstReq: true
 };
 const bag = makeListenerBag();
@@ -58,17 +58,22 @@ async function openClass(c) {
   T.knownSent = new Set();
   T.firstReq = true;
   bag.offAll();
-  bag.on(P('content/config'), s => { T.config = s.val() || {}; renderHeader(); renderStudents(); });
+  bag.on(P('content/config'), s => { T.config = s.val() || {}; renderHeader(); renderStudents(); renderToggles(); });
   bag.on(P('content/students'), s => { T.students = s.val() || {}; renderStudents(); });
   bag.on(P('content/menus'), s => { T.menus = s.val() || {}; renderItems(); renderNow(); });
-  bag.on(P('content/items'), s => { T.items = s.val() || {}; renderItems(); renderNow(); });
+  bag.on(P('content/items'), s => { T.items = s.val() || {}; renderItems(); renderNow(); renderFocus(); });
   bag.on(P('live/state'), s => { T.state = s.val() || {}; renderNow(); renderItems(); renderToggles(); });
-  bag.on(P('live/timer'), s => { T.timer = s.val() || {}; renderTimer(); });
+  bag.on(P('live/timer'), s => { T.timer = s.val() || {}; renderTimer(); renderFocus(); });
+  bag.on(P('live/focus'), s => { T.focus = s.val() || {}; renderFocus(); });
   bag.on(P('live/pushed'), s => { T.pushed = s.val() || {}; renderPushList(); renderNow(); });
   bag.on(P('sessions'), s => { T.sessions = s.val() || {}; renderStudents(); });
   bag.on(P('requests'), s => { T.requests = s.val() || {}; notifyNewRequests(); renderStudents(); });
 
   $('controlCol').classList.toggle('hidden', !isTeacher());
+  $('toolbar').classList.toggle('hidden', !isTeacher());
+  $('focusCtrl').classList.toggle('hidden', !isTeacher());
+  $('dashLayout').classList.toggle('aide', !isTeacher());
+  setupPreview();
   $('rolePill').textContent = isTeacher() ? '👩‍🏫 교사' : '🤝 지원 인력';
   renderSoundBtn();
   renderQr();
@@ -108,6 +113,8 @@ function renderItems() {
   });
   html += '</div>';
   $('itemList').innerHTML = html;
+  const onRow = $('itemList').querySelector('.item-row.on');
+  if (onRow && onRow.offsetParent) onRow.scrollIntoView({ block: 'nearest' }); // 지금 활동이 목록에서 보이도록
 }
 
 function renderNow() {
@@ -146,8 +153,12 @@ document.addEventListener('keydown', e => {
   const tag = (e.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
   if (e.altKey || e.ctrlKey || e.metaKey) return;
-  if (['ArrowRight', 'ArrowDown', 'PageDown'].includes(e.key)) { e.preventDefault(); move(1); }
-  else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); move(-1); }
+  const fwd = ['ArrowRight', 'ArrowDown', 'PageDown'].includes(e.key), back = ['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key);
+  if (fwd || back) {
+    e.preventDefault();
+    if (T.focus.on) focusStep(fwd ? 1 : -1); // 집중 모드에서는 슬라이드 넘기기
+    else move(fwd ? 1 : -1);
+  }
   else if (['b', 'B', 'ㅠ', '.'].includes(e.key)) { e.preventDefault(); toggleBlackout(); } // 발표 리모컨의 '화면 끄기' 버튼도 보통 B나 . 키
 });
 
@@ -167,11 +178,79 @@ function toggleBlackout() {
     .catch(e => toast('바꾸지 못했어요: ' + e.code));
 }
 
+function ttsValue() { return T.state.tts !== undefined ? T.state.tts === true : T.config.tts === true; }
 function renderToggles() {
   renderBlackout();
   const on = T.state.showMenu === true;
   $('menuToggle').textContent = on ? 'ON' : 'OFF';
   $('menuToggle').classList.toggle('on', on);
+  const tts = ttsValue();
+  $('ttsToggle').textContent = tts ? 'ON' : 'OFF';
+  $('ttsToggle').classList.toggle('on', tts);
+}
+function toggleTts() {
+  if (!isTeacher()) return;
+  const next = !ttsValue();
+  db.ref(P('live/state')).update({ tts: next, updatedAt: TS })
+    .then(() => toast(next ? '🔊 음성 읽어주기를 켰어요.' : '🔇 음성 읽어주기를 껐어요.'));
+}
+
+// ----- 집중 모드 -----
+const focusRef = () => db.ref(P('live/focus'));
+function guideItems() { return sequence().filter(i => i.type === 'guide'); }
+function focusItem() {
+  const id = T.focus.on ? (T.focus.itemId || '') : $('focusItem').value;
+  return id && T.items[id] ? Object.assign({ id }, T.items[id]) : null;
+}
+function renderFocus() {
+  if (!isTeacher()) return;
+  const sel = $('focusItem');
+  const guides = guideItems();
+  const current = T.focus.on ? (T.focus.itemId || '') : (sel.value || (T.state.activeType === 'item' && T.items[T.state.activeId] && T.items[T.state.activeId].type === 'guide' ? T.state.activeId : ''));
+  sel.innerHTML = '<option value="">슬라이드 없이 (안내 문구만)</option>' + guides.map(g => {
+    const n = focusImages(g).length;
+    return `<option value="${esc(g.id)}">${esc(g.icon || '🪜')} ${esc(g.name)} (${n ? n + '장' : '그림 없음'})</option>`;
+  }).join('');
+  sel.value = guides.some(g => g.id === current) ? current : '';
+  if (T.focus.on && document.activeElement !== $('focusMsg')) $('focusMsg').value = T.focus.message || '';
+
+  const on = T.focus.on === true;
+  $('focusBtn').textContent = on ? '■ 집중 모드 끄기' : '👀 집중 모드 켜기';
+  $('focusBtn').classList.toggle('btn-primary', !on);
+  $('focusBtn').classList.toggle('btn-dark', on);
+  $('focusBanner').classList.toggle('hidden', !on);
+  const count = focusImages(focusItem()).length;
+  const r = { count, index: Math.max(0, Math.min(Number(T.focus.slideIndex) || 0, count - 1)) };
+  $('focusPrev').title = on && count ? `${r.index + 1} / ${count}` : '';
+  $('focusPrev').disabled = !on || r.index <= 0;
+  $('focusNext').disabled = !on || r.index >= r.count - 1;
+}
+function toggleFocus() { if (T.focus.on) stopFocus(); else startFocus(); }
+function startFocus() {
+  if (!isTeacher()) return;
+  focusRef().set({ on: true, itemId: $('focusItem').value || '', slideIndex: 0, message: $('focusMsg').value.trim() || FOCUS_DEFAULT_MSG, updatedAt: TS })
+    .then(() => toast('👀 집중 모드를 켰어요.'))
+    .catch(e => toast('켜지 못했어요: ' + e.code));
+}
+function stopFocus() {
+  if (!isTeacher()) return;
+  focusRef().update({ on: false, updatedAt: TS }).then(() => toast('집중 모드를 껐어요.'));
+}
+function focusStep(d) {
+  if (!isTeacher() || !T.focus.on) return;
+  const n = focusImages(focusItem()).length;
+  if (!n) return;
+  const next = Math.max(0, Math.min(n - 1, (Number(T.focus.slideIndex) || 0) + d));
+  if (next === (Number(T.focus.slideIndex) || 0)) { toast(d > 0 ? '마지막 장이에요.' : '첫 장이에요.'); return; }
+  focusRef().update({ slideIndex: next, updatedAt: TS });
+}
+function onFocusItemChange() {
+  if (T.focus.on) focusRef().update({ itemId: $('focusItem').value || '', slideIndex: 0, updatedAt: TS });
+  else renderFocus();
+}
+function onFocusMsgChange() {
+  if (T.focus.on) focusRef().update({ message: $('focusMsg').value.trim() || FOCUS_DEFAULT_MSG, updatedAt: TS });
+  else renderFocus();
 }
 function toggleMenu() {
   if (!isTeacher()) return;
@@ -219,7 +298,7 @@ function deletePush(id) {
 const timerRef = () => db.ref(P('live/timer'));
 function renderTimer() {
   if (!isTeacher()) return;
-  renderPie($('tTimer'), T.timer, 120);
+  renderPie($('tTimer'), T.timer, 52);
   const st = (T.timer || {}).status;
   $('pauseBtn').textContent = st === 'running' ? '⏸ 멈춤' : '▶ 시작';
 }
@@ -275,6 +354,8 @@ const REQ_STATUS_TEXT = { sent: '새 요청', seen: '봤어요', coming: '가는
 
 function renderStudents() {
   if ($('viewDash').classList.contains('hidden')) return;
+  const open = Object.values(T.requests || {}).filter(r => r && r.status !== 'solved').length;
+  $('reqCount').textContent = open ? `요청 ${open}건` : '';
   const online = onlineSids();
   const list = sortedEntries(T.students);
   $('onlineCount').textContent = list.filter(s => online.has(s.id)).length;
@@ -302,7 +383,7 @@ function renderStudents() {
       ${on ? '' : '<div class="off">미접속</div>'}${req}</div>`;
   }).join('') || '<p class="muted">학생명단 시트가 비어 있어요.</p>';
 }
-setInterval(() => { if (Object.keys(T.requests || {}).length) renderStudents(); renderTimer(); }, 1000);
+setInterval(() => { if (Object.keys(T.requests || {}).length) renderStudents(); renderTimer(); if (isTeacher() && (T.timer || {}).status === 'running') renderFocus(); }, 1000);
 
 function setReq(sid, status) {
   db.ref(P('requests/' + sid)).update({ status, handler: T.name, updatedAt: TS })
@@ -341,6 +422,28 @@ function notifyNewRequests() {
   if (fresh) { playNotes([880, 1174.66], 0.12); toast('🙋 새 요청이 왔어요'); }
 }
 
+// ----- 학생 화면 미리보기: 실제 학생 화면(index.html)을 그대로 띄워 축소해서 보여 줌 -----
+const PREVIEW_W = 1024, PREVIEW_H = 768;
+let previewRO = null;
+function setupPreview() {
+  const frame = $('previewFrame');
+  const u = new URL('index.html', location.href);
+  u.search = '?c=' + encodeURIComponent(T.classId) + '&preview=1';
+  if (frame.dataset.src !== u.toString()) { frame.dataset.src = u.toString(); frame.src = u.toString(); }
+  if (!previewRO) {
+    previewRO = new ResizeObserver(fitPreview);
+    previewRO.observe($('previewBox'));
+  }
+  fitPreview();
+}
+function fitPreview() {
+  const box = $('previewBox'), frame = $('previewFrame');
+  const W = box.clientWidth, H = box.clientHeight;
+  if (!W || !H) return;
+  const s = Math.min(W / PREVIEW_W, H / PREVIEW_H);
+  frame.style.transform = `translate(${(W - PREVIEW_W * s) / 2}px, ${(H - PREVIEW_H * s) / 2}px) scale(${s})`;
+}
+
 // ----- 소리 -----
 function renderSoundBtn() { $('soundBtn').textContent = soundOn ? '🔔 알림음 켬' : '🔕 알림음 끔'; }
 function toggleSound() { setSound(!soundOn); renderSoundBtn(); if (soundOn) playNotes([523.25, 659.25], 0.12); }
@@ -355,7 +458,7 @@ function entryCode() { const m = T.classId.match(/-(\d{4})$/); return m ? m[1] :
 function renderQr() {
   const url = studentUrl();
   $('qrSmall').innerHTML = '';
-  if (window.QRCode) new QRCode($('qrSmall'), { text: url, width: 140, height: 140, correctLevel: QRCode.CorrectLevel.M });
+  if (window.QRCode) new QRCode($('qrSmall'), { text: url, width: 116, height: 116, correctLevel: QRCode.CorrectLevel.M });
   else $('qrSmall').textContent = 'QR 라이브러리를 불러오지 못했어요.';
   $('studentUrl').textContent = url;
   $('entryCode').textContent = entryCode();

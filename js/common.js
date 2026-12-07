@@ -83,9 +83,68 @@ function unlockAudio() {
   } catch (e) { /* 소리 미지원 기기 */ }
 }
 document.addEventListener('pointerdown', unlockAudio, { passive: true });
+
+// ===== 음성 읽어주기(TTS): 브라우저 내장 한국어 음성 =====
+const TTS = { ok: 'speechSynthesis' in window, voice: null, loaded: false, unlocked: false };
+function loadVoices() {
+  if (!TTS.ok) return;
+  const vs = speechSynthesis.getVoices();
+  if (vs.length) TTS.loaded = true;
+  TTS.voice = vs.find(v => /^ko/i.test(v.lang)) || null;
+}
+if (TTS.ok) {
+  loadVoices();
+  speechSynthesis.onvoiceschanged = loadVoices;
+}
+// 음성 목록을 아직 못 받았으면(아이패드 등) 일단 가능하다고 보고, 받았는데 한국어가 없으면 불가
+function ttsAvailable() { return TTS.ok && (!TTS.loaded || !!TTS.voice); }
+function unlockSpeech() {
+  if (!TTS.ok || TTS.unlocked) return;
+  TTS.unlocked = true;
+  try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) {}
+}
+document.addEventListener('pointerdown', unlockSpeech, { passive: true });
+function speak(text) {
+  if (!ttsAvailable() || window.SILENCE || window.MUTED || !text) return false;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(String(text));
+    u.lang = 'ko-KR';
+    if (TTS.voice) u.voice = TTS.voice;
+    u.rate = 0.9;
+    speechSynthesis.speak(u);
+    return true;
+  } catch (e) { return false; }
+}
+function stopSpeak() { if (TTS.ok) try { speechSynthesis.cancel(); } catch (e) {} }
+
+// ===== 집중 보드: 교사 미리보기와 학생 화면이 같은 함수로 그려져 1:1로 같게 보임 =====
+const FOCUS_DEFAULT_MSG = '선생님 화면을 함께 봐요';
+function focusImages(item) { return ((item && item.images) || []).map(safeUrl).filter(Boolean); }
+function renderFocusBoard(el, opt) {
+  const item = opt.item || null;
+  const imgs = focusImages(item);
+  const idx = imgs.length ? Math.max(0, Math.min(Number(opt.slideIndex) || 0, imgs.length - 1)) : 0;
+  const msg = opt.message || FOCUS_DEFAULT_MSG;
+  const key = [item ? item.id : '', idx, msg, imgs[idx] || ''].join('|');
+  if (el.dataset.key !== key) {
+    el.dataset.key = key;
+    const slide = imgs.length
+      ? `<img class="fb-img" src="${esc(imgs[idx])}" alt="${esc((item && item.name) || '')} ${idx + 1}단계">`
+      : `<div class="fb-empty"><div class="fb-emo">${esc((item && item.icon) || '👀')}</div>${item ? `<div class="fb-name">${esc(item.name)}</div>` : ''}</div>`;
+    el.innerHTML = `<div class="fb-top"><span class="fb-msg">👀 ${esc(msg)}</span></div>
+      <div class="fb-main"><div class="fb-slide">${slide}</div><div class="fb-timer"></div></div>
+      <div class="fb-step">${imgs.length ? `<b>${idx + 1}</b> / ${imgs.length}` : ''}${item && imgs.length ? ` · ${esc(item.name)}` : ''}</div>`;
+  }
+  const tEl = el.querySelector('.fb-timer');
+  const info = timerInfo(opt.timer);
+  tEl.classList.toggle('hidden', info.status === 'idle');
+  if (info.status !== 'idle') renderPie(tEl, opt.timer, opt.timerSize || 220);
+  return { count: imgs.length, index: idx };
+}
 function playNotes(notes, gap) {
   gap = gap || 0.16;
-  if (!soundOn || window.SILENCE) return;
+  if (!soundOn || window.SILENCE || window.MUTED) return;
   unlockAudio();
   if (!audioCtx) return;
   const t0 = audioCtx.currentTime;
