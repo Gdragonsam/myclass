@@ -7,7 +7,7 @@ const S = {
   request: null,
   menuTab: '', localItem: '', guideIdx: {},
   lastActiveKey: null, lastCardKey: '',
-  debounceUntil: 0, solvedTimer: null, timerEndedFor: 0,
+  debounceUntil: 0, solvedTimer: null, timerEndedFor: 0, lastLogoutAt: null,
   studentsLoaded: false
 };
 const bag = makeListenerBag();
@@ -109,7 +109,7 @@ function listenClass() {
     if (!S.studentsLoaded) {
       S.studentsLoaded = true;
       const saved = localStorage.getItem('tt_sid_' + S.classId);
-      if (saved && S.students[saved]) joinAs(saved);
+      if (saved && S.students[saved]) joinAs(saved, true);
       else showPick();
     } else if (S.sid && !S.students[S.sid]) {
       showPick(); // 명단에서 빠진 경우
@@ -140,11 +140,13 @@ function changeMe() {
   showPick();
 }
 
-async function joinAs(sid) {
+async function joinAs(sid, auto) {
   if (!S.students[sid]) return;
   leaveSession();
   S.sid = sid;
   localStorage.setItem('tt_sid_' + S.classId, sid);
+  // 학생이 직접 카드를 누른 시각 (자동 재입장 때는 그대로 둠 → 그 사이 '모든 학생 로그아웃'이 있었으면 로그아웃됨)
+  if (!auto) localStorage.setItem('tt_joined_' + S.classId, String(serverNow()));
   try {
     await db.ref(P('sessions/' + S.uid)).set({ sid, online: true, joinedAt: TS });
     markOnline();
@@ -160,7 +162,47 @@ async function joinAs(sid) {
   renderMe();
   renderMain();
   showScreen('screenMain');
+  if (checkLogout()) return;
   playNotes([523.25, 659.25, 783.99], 0.12);
+}
+
+// ----- 모든 학생 로그아웃 (교사가 누름) -----
+// mode 'pick'  : 같은 반에서 카드 고르기 화면으로
+// mode 'class' : 반에서 나가 입장코드 숫자판으로
+function checkLogout(live) {
+  if (PREVIEW || !S.classId) return false;
+  const lo = S.state.logout;
+  if (!lo || !lo.at) return false;
+  const joined = Number(localStorage.getItem('tt_joined_' + S.classId) || 0);
+  const affectsMe = S.sid && lo.at > joined;
+  // 카드를 아직 안 고른 기기도, 반 나가기는 지금 막 눌렸을 때 따라감
+  const pickingNow = !S.sid && live && lo.mode === 'class';
+  if (!affectsMe && !pickingNow) return false;
+  doLogout(lo.mode === 'class' ? 'class' : 'pick');
+  return true;
+}
+function doLogout(mode) {
+  const c = S.classId;
+  stopSpeak();
+  leaveSession();
+  localStorage.removeItem('tt_sid_' + c);
+  localStorage.removeItem('tt_joined_' + c);
+  S.localItem = '';
+  S.focusWasOn = false;
+  $('focusLayer').classList.remove('show');
+  if (mode === 'class') {
+    bag.offAll();
+    localStorage.removeItem('tt_class');
+    S.classId = ''; S.students = {}; S.studentsLoaded = false; S.state = {}; S.lastActiveKey = null; S.lastLogoutAt = null;
+    // QR 주소(?c=…)로 다시 들어오지 않게 주소창에서도 학급코드를 지움
+    try { history.replaceState(null, '', location.pathname); } catch (e) {}
+    $('blackout').classList.remove('show'); window.SILENCE = false;
+    code = ''; renderCode();
+    $('codeMsg').textContent = '';
+    showScreen('screenCode');
+  } else {
+    showPick();
+  }
 }
 function markOnline() {
   if (!S.sid) return;
@@ -251,6 +293,11 @@ function applyFocus() {
 }
 
 function onStateChange() {
+  const lo = S.state.logout;
+  const loAt = lo && lo.at ? lo.at : 0;
+  const liveLogout = S.lastLogoutAt !== null && S.lastLogoutAt !== undefined && loAt !== S.lastLogoutAt;
+  S.lastLogoutAt = loAt;
+  if (checkLogout(liveLogout)) return;
   applyBlackout();
   const ttsNow = ttsOn();
   if (S.lastTts === true && !ttsNow) stopSpeak(); // 교사가 TTS를 끄면 바로 멈춤

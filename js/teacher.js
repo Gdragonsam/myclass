@@ -148,7 +148,7 @@ function move(step) {
   setActive('item', seq[next].id);
 }
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeQr(); return; }
+  if (e.key === 'Escape') { closeQr(); closeLogout(); return; }
   if (!isTeacher() || $('viewDash').classList.contains('hidden')) return;
   const tag = (e.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -420,6 +420,27 @@ function notifyNewRequests() {
   });
   T.firstReq = false;
   if (fresh) { playNotes([880, 1174.66], 0.12); toast('🙋 새 요청이 왔어요'); }
+}
+
+// ----- 모든 학생 로그아웃 -----
+function openLogout() { if (isTeacher()) $('logoutModal').classList.remove('hidden'); }
+function closeLogout() { $('logoutModal').classList.add('hidden'); }
+async function logoutAll(mode) {
+  if (!isTeacher()) return;
+  closeLogout();
+  const online = onlineSids().size;
+  try {
+    // 남은 도움 요청 지우기 (학생별 경로를 한 번에)
+    const clear = {};
+    Object.keys(T.requests || {}).forEach(sid => { clear[sid] = null; });
+    if (Object.keys(clear).length) await db.ref(P('requests')).update(clear);
+    await db.ref(P('live/state')).update({ logout: { at: TS, mode }, updatedAt: TS });
+    toast(mode === 'class'
+      ? `🚪 모든 학생을 반에서 내보냈어요. (접속 중 ${online}대)`
+      : `🚪 모든 학생을 카드 고르기 화면으로 보냈어요. (접속 중 ${online}대)`);
+  } catch (e) {
+    toast('로그아웃하지 못했어요: ' + (e.code || e.message));
+  }
 }
 
 // ----- 학생 화면 미리보기: 실제 학생 화면(index.html)을 그대로 띄워 축소해서 보여 줌 -----
