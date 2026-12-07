@@ -401,3 +401,14 @@ input.field.sm[type=number] { width: 64px; }
 .t-layout2.aide { grid-template-columns: minmax(0, 1fr); }
 /* 교사 화면 안 미리보기에서는 '나 아니에요'를 숨김 */
 .is-preview .link-btn { display: none; }
+
+/* 모든 학생 로그아웃 창 */
+.modal-bg { position: fixed; inset: 0; z-index: 300; background: rgba(15, 23, 42, .55); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.modal { background: #fff; border-radius: 18px; padding: 22px; max-width: 480px; width: 100%; box-shadow: 0 20px 50px rgba(15, 23, 42, .25); }
+.modal h2 { margin: 0 0 6px; font-size: 20px; }
+.choice {
+  display: flex; gap: 12px; align-items: flex-start; width: 100%; text-align: left; margin-top: 10px;
+  padding: 14px; border-radius: 12px; border: 2px solid #E2E8F0; background: #fff; font-size: 15px; line-height: 1.45;
+}
+.choice:hover { border-color: var(--accent); background: var(--accent-soft); }
+.choice .ci { font-size: 28px; line-height: 1; }
