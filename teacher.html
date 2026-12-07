@@ -51,98 +51,108 @@
       <span class="pill">👥 접속 <b id="onlineCount">0</b>/<span id="totalCount">0</span></span>
       <span class="pill" id="rolePill"></span>
       <span class="grow"></span>
-      <button class="btn btn-black" id="blackBtn" onclick="toggleBlackout()" title="키보드 B 또는 . 키">⬛ 학생 화면 끄기 (주목)</button>
       <button class="btn" id="soundBtn" onclick="toggleSound()"></button>
       <button class="btn" onclick="changeClass()">학급 바꾸기</button>
       <button class="btn" onclick="logout()">로그아웃</button>
     </header>
 
+    <!-- 상단 도구 막대: 실습 타이머 · 수업 옵션 · 주목 (교사만) -->
+    <div id="toolbar" class="t-toolbar">
+      <div class="tb-group" aria-label="실습 타이머">
+        <div id="tTimer" class="tb-timer"></div>
+        <button class="btn sm" onclick="startTimer(180)">3분</button>
+        <button class="btn sm" onclick="startTimer(300)">5분</button>
+        <button class="btn sm" onclick="startTimer(600)">10분</button>
+        <button class="btn sm" onclick="startTimer(900)">15분</button>
+        <input id="customMin" class="field sm" type="number" min="1" max="120" placeholder="분" aria-label="직접 입력(분)" onkeydown="if(event.key==='Enter')startCustom()" />
+        <button class="btn sm" onclick="startCustom()">시작</button>
+        <button class="btn sm" onclick="adjustTimer(-60)" aria-label="1분 빼기">−1</button>
+        <button class="btn sm" onclick="adjustTimer(60)" aria-label="1분 더하기">+1</button>
+        <button class="btn sm btn-primary" id="pauseBtn" onclick="togglePause()">▶ 시작</button>
+        <button class="btn sm" onclick="resetTimer()" title="타이머를 학생 화면에서 숨겨요">초기화</button>
+      </div>
+      <div class="tb-group" aria-label="수업 옵션">
+        <span class="tb-label">메뉴 표시</span><button class="btn sm" id="menuToggle" onclick="toggleMenu()"></button>
+        <span class="tb-label">🔊 음성</span><button class="btn sm" id="ttsToggle" onclick="toggleTts()"></button>
+      </div>
+      <div class="tb-group">
+        <button class="btn sm btn-black" id="blackBtn" onclick="toggleBlackout()" title="키보드 B 또는 . 키">⬛ 학생 화면 끄기 (주목)</button>
+      </div>
+    </div>
+
+    <div id="focusBanner" class="focus-banner hidden" role="status">
+      <span>🔴 집중 모드: 학생 화면과 동일하게 표시 중이에요. ← → 키로 슬라이드를 넘겨요.</span>
+      <button class="btn" onclick="stopFocus()">집중 모드 끄기</button>
+    </div>
     <div id="blackBanner" class="black-banner hidden" role="status">
       <span>⬛ 지금 학생 화면이 모두 검정색이에요. 학생들이 선생님을 보고 있어요.</span>
       <button class="btn" onclick="toggleBlackout()">🔆 학생 화면 다시 켜기</button>
     </div>
 
-    <div class="t-layout">
-      <!-- 왼쪽: 진행 제어 (교사만) -->
-      <div id="controlCol">
-        <div class="panel">
-          <h3>📡 지금 학생 화면</h3>
-          <div id="nowCard" class="now-card"></div>
-          <div class="nav-row">
-            <button class="btn btn-dark" onclick="move(-1)">‹ 이전</button>
-            <button class="btn" onclick="clearActive()">해제</button>
-            <button class="btn btn-dark" onclick="move(1)">다음 ›</button>
-          </div>
-          <p class="muted" style="margin:8px 0 0">키보드 ← → 또는 발표 리모컨으로 넘겨요. B 키(또는 . 키)를 누르면 학생 화면이 검정색이 돼요.</p>
-        </div>
-
-        <div class="panel">
-          <h3>⏱️ 실습 타이머</h3>
-          <div class="timer-wrap">
-            <div id="tTimer"></div>
-            <div>
-              <div class="row">
-                <button class="btn" onclick="startTimer(180)">3분</button>
-                <button class="btn" onclick="startTimer(300)">5분</button>
-                <button class="btn" onclick="startTimer(600)">10분</button>
-                <button class="btn" onclick="startTimer(900)">15분</button>
-              </div>
-              <div class="row" style="margin-top:8px">
-                <input id="customMin" class="field" type="number" min="1" max="120" placeholder="분" style="width:80px" />
-                <button class="btn" onclick="startCustom()">시작</button>
-                <button class="btn" onclick="adjustTimer(-60)">−1분</button>
-                <button class="btn" onclick="adjustTimer(60)">+1분</button>
-              </div>
-              <div class="row" style="margin-top:8px">
-                <button class="btn btn-primary" id="pauseBtn" onclick="togglePause()">▶ 시작</button>
-                <button class="btn" onclick="resetTimer()">초기화(숨기기)</button>
-              </div>
+    <div class="t-layout2" id="dashLayout">
+      <!-- 왼쪽: 지금 학생 화면 → 활동 순서 → 화면에 바로 보내기 (교사만) -->
+      <div id="controlCol" class="t-left">
+        <div class="panel tight">
+          <div class="panel-head"><h3>📡 지금 학생 화면</h3>
+            <div class="row">
+              <button class="btn sm btn-dark" onclick="move(-1)">‹ 이전</button>
+              <button class="btn sm" onclick="clearActive()">해제</button>
+              <button class="btn sm btn-dark" onclick="move(1)">다음 ›</button>
             </div>
           </div>
+          <div id="nowCard" class="now-card"></div>
         </div>
 
-        <div class="panel">
-          <h3>🧭 수업 옵션</h3>
-          <div class="switch"><span>학생 메뉴 표시 <span class="muted">(끄면 지금 활동 하나만 크게)</span></span><button class="btn" id="menuToggle" onclick="toggleMenu()"></button></div>
+        <div class="panel tight grow-panel">
+          <div class="panel-head"><h3>📚 활동 순서</h3><span class="muted">누르면 학생 화면에 띄워요 · ← → 키</span></div>
+          <div id="itemList" class="item-scroll"></div>
         </div>
 
-        <div class="panel">
-          <h3>📚 활동 순서 <span class="muted">(누르면 학생 화면에 띄워요)</span></h3>
-          <div id="itemList"></div>
-        </div>
-
-        <div class="panel">
-          <h3>⚡ 목록에 없는 것 바로 보내기</h3>
-          <label class="label">종류</label>
-          <select id="pushType" class="field" onchange="renderPushForm()">
-            <option value="link">링크</option>
-            <option value="prompt">프롬프트(복사용 문장)</option>
-          </select>
-          <label class="label">제목 (짧게)</label>
-          <input id="pushTitle" class="field" maxlength="30" placeholder="예: 오늘의 노래" />
-          <div id="pushUrlBox"><label class="label">주소</label><input id="pushUrl" class="field" placeholder="https://" /></div>
-          <div id="pushPromptBox" class="hidden"><label class="label">복사할 문장</label><textarea id="pushPrompt" class="field"></textarea></div>
-          <div class="row" style="margin-top:10px"><button class="btn btn-primary" onclick="sendPush()">우리 반에 보내기</button></div>
-          <div id="pushList" style="margin-top:10px"></div>
+        <div class="panel tight">
+          <div class="panel-head"><h3>⚡ 화면에 바로 보내기</h3></div>
+          <div class="push-row">
+            <select id="pushType" class="field sm" onchange="renderPushForm()" aria-label="종류">
+              <option value="link">링크</option>
+              <option value="prompt">프롬프트</option>
+            </select>
+            <input id="pushTitle" class="field sm" maxlength="30" placeholder="제목 (예: 오늘의 노래)" aria-label="제목" />
+          </div>
+          <div id="pushUrlBox" class="push-row"><input id="pushUrl" class="field sm" placeholder="https:// 주소" aria-label="주소" /></div>
+          <div id="pushPromptBox" class="push-row hidden"><textarea id="pushPrompt" class="field sm" rows="2" placeholder="학생이 복사할 문장" aria-label="복사할 문장"></textarea></div>
+          <div class="row" style="margin-top:6px"><button class="btn sm btn-primary" onclick="sendPush()">우리 반 화면에 보내기</button></div>
+          <div id="pushList" class="push-list"></div>
         </div>
       </div>
 
-      <!-- 오른쪽: 학생 현황 (교사·보조) -->
-      <div>
-        <div class="panel">
-          <h3>🙋 학생 현황</h3>
-          <div id="stuPanel" class="stu-panel-grid"></div>
+      <!-- 오른쪽: 학생 현황 + QR, 그 아래 학생 화면 미리보기 -->
+      <div class="t-right">
+        <div class="t-top-row">
+          <div class="panel tight status-panel">
+            <div class="panel-head"><h3>🙋 학생 현황</h3><span class="muted" id="reqCount"></span></div>
+            <div id="stuPanel" class="stu-panel-grid compact"></div>
+          </div>
+          <div class="panel tight qr-panel" id="qrPanel">
+            <div class="panel-head"><h3>📱 학생 접속</h3></div>
+            <div id="qrSmall" class="qr-small" onclick="openQr()" title="누르면 크게"></div>
+            <div class="qr-meta">입장코드 <b id="entryCode"></b></div>
+            <button class="btn sm" onclick="copyUrl()">주소 복사</button>
+            <div class="muted" id="studentUrl" hidden></div>
+          </div>
         </div>
-        <div class="panel" id="qrPanel">
-          <h3>📱 학생 접속 QR <span class="muted">(누르면 크게)</span></h3>
-          <div class="row" style="align-items:flex-start;gap:16px">
-            <div id="qrSmall" class="qr-small" onclick="openQr()" title="크게 보기"></div>
-            <div>
-              <div class="muted">입장코드 (QR 없이 주소만 열었을 때)</div>
-              <div id="entryCode" style="font-size:32px;font-weight:800;letter-spacing:4px"></div>
-              <div class="muted" id="studentUrl" style="word-break:break-all;margin-top:6px"></div>
-              <button class="btn" style="margin-top:8px" onclick="copyUrl()">주소 복사</button>
+
+        <div class="panel tight preview-panel">
+          <div class="panel-head">
+            <h3>🖥️ 학생이 보는 화면 <span class="muted">(실시간)</span></h3>
+            <div class="row focus-ctrl" id="focusCtrl">
+              <select id="focusItem" class="field sm" onchange="onFocusItemChange()" aria-label="집중 모드 슬라이드"></select>
+              <input id="focusMsg" class="field sm" maxlength="30" placeholder="선생님 화면을 함께 봐요" onchange="onFocusMsgChange()" aria-label="안내 문구" />
+              <button class="btn sm btn-primary" id="focusBtn" onclick="toggleFocus()">👀 집중 모드 켜기</button>
+              <button class="btn sm" id="focusPrev" onclick="focusStep(-1)" aria-label="이전 장">◀</button>
+              <button class="btn sm" id="focusNext" onclick="focusStep(1)" aria-label="다음 장">▶</button>
             </div>
+          </div>
+          <div id="previewBox" class="preview-box">
+            <iframe id="previewFrame" title="학생 화면 미리보기" tabindex="-1"></iframe>
           </div>
         </div>
       </div>
