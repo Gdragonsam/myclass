@@ -77,6 +77,7 @@
       </div>
       <div class="tb-group">
         <button class="btn sm btn-black" id="blackBtn" onclick="toggleBlackout()" title="키보드 B 또는 . 키">⬛ 학생 화면 끄기 (주목)</button>
+        <button class="btn sm" onclick="openLogout()">🚪 모든 학생 로그아웃</button>
       </div>
     </div>
 
@@ -158,6 +159,21 @@
       </div>
     </div>
   </section>
+
+  <!-- 모든 학생 로그아웃 -->
+  <div id="logoutModal" class="modal-bg hidden" onclick="if(event.target===this)closeLogout()">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="logoutTitle">
+      <h2 id="logoutTitle">🚪 모든 학생 로그아웃</h2>
+      <p class="muted">접속한 모든 학생 기기에서 바로 적용돼요. 꺼져 있는 기기는 다음에 켤 때 로그아웃돼요. 남아 있는 도움 요청도 함께 지워져요.</p>
+      <button class="choice" onclick="logoutAll('pick')">
+        <span class="ci">🙋</span><span><b>카드 고르기 화면으로</b><br><span class="muted">같은 반은 그대로, 학생만 다시 골라요. 같은 반 학생끼리 태블릿을 돌려 쓸 때</span></span>
+      </button>
+      <button class="choice" onclick="logoutAll('class')">
+        <span class="ci">🔢</span><span><b>입장코드 화면으로 (반에서 나가기)</b><br><span class="muted">다음에 QR을 다시 찍거나 번호를 눌러야 해요. 다른 반과 태블릿을 같이 쓸 때</span></span>
+      </button>
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" onclick="closeLogout()">취소</button></div>
+    </div>
+  </div>
 
   <!-- QR 전체 화면 -->
   <div id="qrOverlay" class="qr-overlay hidden" onclick="if(event.target===this)closeQr()">
