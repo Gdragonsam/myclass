@@ -95,24 +95,57 @@ function sequence() {
 }
 const TYPE_LABEL = { link: '링크', prompt: '프롬프트', guide: '가이드' };
 
+// 차시(상단 메뉴)별 펼치기·접기. 펼친 상태는 이 브라우저에 기억
+let openGroups = null;
+let lastActiveMenu = '';
+function loadOpenGroups() {
+  if (openGroups) return;
+  try { openGroups = new Set(JSON.parse(localStorage.getItem('tt_open_groups') || '[]')); } catch (e) { openGroups = new Set(); }
+}
+function saveOpenGroups() { try { localStorage.setItem('tt_open_groups', JSON.stringify([...openGroups])); } catch (e) {} }
+function toggleGroup(id) {
+  loadOpenGroups();
+  if (openGroups.has(id)) openGroups.delete(id); else openGroups.add(id);
+  saveOpenGroups();
+  renderItems();
+}
+function setAllGroups(open) {
+  loadOpenGroups();
+  if (open) sortedEntries(T.menus).forEach(m => openGroups.add(m.id)); else openGroups.clear();
+  saveOpenGroups();
+  renderItems();
+}
+
 function renderItems() {
   if (!isTeacher()) return;
+  loadOpenGroups();
   const seq = sequence();
   if (!seq.length) { $('itemList').innerHTML = '<p class="muted">시트의 상단메뉴·하위목록에 항목이 없어요.</p>'; return; }
-  let html = '', lastMenu = null, n = 0;
-  seq.forEach(it => {
-    n++;
-    if (it.menuId !== lastMenu) {
-      if (lastMenu !== null) html += '</div>';
-      html += `<div class="menu-group"><div class="mg-title">${esc(it.menuIcon || '📁')} ${esc(it.menuName)}</div>`;
-      lastMenu = it.menuId;
-    }
-    const on = T.state.activeType === 'item' && T.state.activeId === it.id;
-    html += `<button class="item-row ${on ? 'on' : ''}" onclick="setActive('item','${esc(it.id)}')">
-      <span class="num">${n}</span><span>${esc(it.icon || '⭐')} ${esc(it.name)}</span><span class="type">${TYPE_LABEL[it.type] || ''}</span></button>`;
+  // 지금 띄운 활동이 다른 차시로 바뀌면 그 차시를 자동으로 펼침
+  const active = T.state.activeType === 'item' ? seq.find(i => i.id === T.state.activeId) : null;
+  if (active && active.menuId !== lastActiveMenu) { openGroups.add(active.menuId); saveOpenGroups(); }
+  lastActiveMenu = active ? active.menuId : lastActiveMenu;
+
+  const groups = [];
+  seq.forEach((it, i) => {
+    let g = groups[groups.length - 1];
+    if (!g || g.id !== it.menuId) { g = { id: it.menuId, name: it.menuName, icon: it.menuIcon, items: [] }; groups.push(g); }
+    g.items.push(Object.assign({ n: i + 1 }, it));
   });
-  html += '</div>';
-  $('itemList').innerHTML = html;
+  $('itemList').innerHTML = groups.map(g => {
+    const open = openGroups.has(g.id);
+    const hasActive = active && active.menuId === g.id;
+    return `<div class="menu-group">
+      <button class="mg-toggle ${hasActive ? 'has-active' : ''}" onclick="toggleGroup('${esc(g.id)}')" aria-expanded="${open}">
+        <span class="caret">${open ? '▾' : '▸'}</span><span>${esc(g.icon || '📁')} ${esc(g.name)}</span>
+        <span class="cnt">${hasActive ? '● ' : ''}${g.items.length}</span></button>
+      ${open ? g.items.map(it => {
+        const on = active && active.id === it.id;
+        return `<button class="item-row ${on ? 'on' : ''}" onclick="setActive('item','${esc(it.id)}')">
+          <span class="num">${it.n}</span><span>${esc(it.icon || '⭐')} ${esc(it.name)}</span><span class="type">${TYPE_LABEL[it.type] || ''}</span></button>`;
+      }).join('') : ''}
+    </div>`;
+  }).join('');
   const onRow = $('itemList').querySelector('.item-row.on');
   if (onRow && onRow.offsetParent) onRow.scrollIntoView({ block: 'nearest' }); // 지금 활동이 목록에서 보이도록
 }
@@ -277,7 +310,7 @@ function sendPush() {
     .then(() => {
       setActive('push', ref.key);
       $('pushTitle').value = ''; $('pushUrl').value = ''; $('pushPrompt').value = '';
-      toast('⚡ 우리 반에 보냈어요.');
+      toast('⚡ 학생 화면에 공유했어요.');
     })
     .catch(e => toast('보내지 못했어요: ' + e.code));
 }

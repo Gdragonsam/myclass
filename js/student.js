@@ -57,6 +57,13 @@ function pressDigit(d) {
   if (code.length === 4) setTimeout(tryCode, 250);
 }
 function backDigit() { code = code.slice(0, -1); renderCode(); }
+// 키보드(크롬북·노트북)로도 숫자 입력
+document.addEventListener('keydown', e => {
+  if ($('screenCode').classList.contains('hidden')) return;
+  if (/^[0-9]$/.test(e.key)) { e.preventDefault(); pressDigit(e.key); }
+  else if (e.key === 'Backspace') { e.preventDefault(); backDigit(); }
+  else if (e.key === 'Escape') { e.preventDefault(); clearDigits(); }
+});
 function clearDigits() { code = ''; renderCode(); }
 function renderCode() {
   $('codeDots').innerHTML = [0, 1, 2, 3]
@@ -154,11 +161,7 @@ async function joinAs(sid, auto) {
     toast('입장하지 못했어요. 다시 눌러 주세요.');
     return;
   }
-  // 세션이 기록된 뒤에야 내 요청을 읽을 수 있음 (보안 규칙)
-  const ref = db.ref(P('requests/' + sid));
-  const cb = s => onRequest(s.val());
-  ref.on('value', cb);
-  reqRefOff = () => ref.off('value', cb);
+  listenRequests();
   renderMe();
   renderMain();
   showScreen('screenMain');
@@ -205,10 +208,22 @@ function doLogout(mode) {
   }
 }
 function markOnline() {
-  if (!S.sid) return;
+  if (!S.sid || PREVIEW) return;
   const ref = db.ref(P('sessions/' + S.uid));
   ref.child('online').onDisconnect().set(false);
-  ref.update({ online: true }).catch(() => {});
+  // 시트 스크립트가 꺼진 기기 기록을 지웠을 수도 있으니, 다시 연결될 때 접속 기록을 통째로 다시 씀
+  ref.set({ sid: S.sid, online: true, joinedAt: TS })
+    .then(listenRequests)
+    .catch(() => {});
+}
+// 세션이 기록된 뒤에야 내 요청을 읽을 수 있음 (보안 규칙)
+function listenRequests() {
+  if (!S.sid || PREVIEW) return;
+  if (reqRefOff) { reqRefOff(); reqRefOff = null; }
+  const ref = db.ref(P('requests/' + S.sid));
+  const cb = snap => onRequest(snap.val());
+  ref.on('value', cb, () => {});
+  reqRefOff = () => ref.off('value', cb);
 }
 function leaveSession() {
   if (reqRefOff) { reqRefOff(); reqRefOff = null; }

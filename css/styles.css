@@ -412,3 +412,16 @@ input.field.sm[type=number] { width: 64px; }
 }
 .choice:hover { border-color: var(--accent); background: var(--accent-soft); }
 .choice .ci { font-size: 28px; line-height: 1; }
+
+/* 활동 순서: 차시별 펼치기·접기 */
+.mg-toggle {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  padding: 8px 10px; margin-top: 6px; border-radius: 8px; border: 1px solid #E2E8F0;
+  background: #F8FAFC; font-size: 14px; font-weight: 800; color: var(--ink);
+}
+.mg-toggle:hover { background: #F1F5F9; }
+.mg-toggle .caret { width: 14px; color: var(--quiet); }
+.mg-toggle .cnt { margin-left: auto; font-size: 12px; color: var(--quiet); font-weight: 700; }
+.mg-toggle.has-active { border-color: var(--accent); }
+.mg-toggle.has-active .cnt { color: var(--accent); }
+.item-scroll .menu-group .item-row { margin-left: 14px; width: calc(100% - 14px); }
