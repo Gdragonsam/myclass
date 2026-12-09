@@ -76,6 +76,7 @@ async function openClass(c) {
   setupPreview();
   $('rolePill').textContent = isTeacher() ? '👩‍🏫 교사' : '🤝 지원 인력';
   renderSoundBtn();
+  restoreShare();
   renderQr();
   showView('viewDash');
 }
@@ -153,14 +154,14 @@ function renderItems() {
 function renderNow() {
   if (!isTeacher()) return;
   const st = T.state;
-  let html = '<div class="t">해제됨</div><div class="m">학생 화면: "선생님을 기다려요"</div>';
+  let html = '<div class="m">📡 지금 학생 화면</div><div class="t">해제됨 · 선생님을 기다려요</div>';
   if (st.activeType === 'item' && T.items[st.activeId]) {
     const it = T.items[st.activeId];
     const seq = sequence(), idx = seq.findIndex(i => i.id === st.activeId);
-    html = `<div class="t">${esc(it.icon || '⭐')} ${esc(it.name)}</div><div class="m">${idx >= 0 ? `${idx + 1} / ${seq.length} · ` : ''}${TYPE_LABEL[it.type] || ''}</div>`;
+    html = `<div class="m">📡 지금 학생 화면 · ${idx >= 0 ? `${idx + 1} / ${seq.length} · ` : ''}${TYPE_LABEL[it.type] || ''}</div><div class="t">${esc(it.icon || '⭐')} ${esc(it.name)}</div>`;
   } else if (st.activeType === 'push' && T.pushed[st.activeId]) {
     const p = T.pushed[st.activeId];
-    html = `<div class="t">⚡ ${esc(p.name)}</div><div class="m">즉석 공유 · ${TYPE_LABEL[p.type] || ''}</div>`;
+    html = `<div class="m">📡 지금 학생 화면 · 바로 공유 · ${TYPE_LABEL[p.type] || ''}</div><div class="t">⚡ ${esc(p.name)}</div>`;
   }
   $('nowCard').innerHTML = html;
 }
@@ -314,8 +315,11 @@ function sendPush() {
     })
     .catch(e => toast('보내지 못했어요: ' + e.code));
 }
+function rememberShare() { try { localStorage.setItem('tt_share_open', $('sharePanel').open ? '1' : '0'); } catch (e) {} }
+function restoreShare() { try { $('sharePanel').open = localStorage.getItem('tt_share_open') === '1'; } catch (e) {} }
 function renderPushList() {
   const list = Object.entries(T.pushed || {}).map(([id, v]) => Object.assign({ id }, v)).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  $('shareCount').textContent = list.length ? `공유한 것 ${list.length}개` : '';
   $('pushList').innerHTML = list.map(p => `<div class="row" style="justify-content:space-between;border-top:1px solid #E2E8F0;padding-top:6px;margin-top:6px">
       <span>⚡ ${esc(p.name)} <span class="muted">${TYPE_LABEL[p.type] || ''}</span></span>
       <span class="row"><button class="btn" onclick="setActive('push','${esc(p.id)}')">다시 띄우기</button>

@@ -425,3 +425,20 @@ input.field.sm[type=number] { width: 64px; }
 .mg-toggle.has-active { border-color: var(--accent); }
 .mg-toggle.has-active .cnt { color: var(--accent); }
 .item-scroll .menu-group .item-row { margin-left: 14px; width: calc(100% - 14px); }
+
+/* 왼쪽 칸: 활동 순서를 크게, 나머지는 작게 */
+.now-panel { padding: 10px 12px; }
+.now-line { display: flex; align-items: center; gap: 10px; }
+.now-line .now-card { flex: 1; min-width: 0; padding: 6px 10px; }
+.now-line .now-card .t { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.now-line .now-card .m { font-size: 12px; }
+.now-nav { flex: none; flex-wrap: nowrap; }
+.share-panel { padding: 8px 12px; }
+.share-panel > summary { display: flex; justify-content: space-between; align-items: center; cursor: pointer; font-weight: 800; font-size: 15px; list-style: none; min-height: 32px; }
+.share-panel > summary::-webkit-details-marker { display: none; }
+.share-panel > summary::after { content: '▸'; color: var(--quiet); margin-left: 8px; }
+.share-panel[open] > summary::after { content: '▾'; }
+.share-panel[open] > summary { margin-bottom: 4px; }
+.push-row .btn { flex: none; }
+.t-left .grow-panel { padding-bottom: 8px; }
+@media (max-width: 1099px) { .item-scroll { max-height: 80vh; } }

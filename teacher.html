@@ -93,15 +93,15 @@
     <div class="t-layout2" id="dashLayout">
       <!-- 왼쪽: 지금 학생 화면 → 활동 순서 → 바로 공유하기 (교사만) -->
       <div id="controlCol" class="t-left">
-        <div class="panel tight">
-          <div class="panel-head"><h3>📡 지금 학생 화면</h3>
-            <div class="row">
-              <button class="btn sm btn-dark" onclick="move(-1)">‹ 이전</button>
+        <div class="panel tight now-panel">
+          <div class="now-line">
+            <div id="nowCard" class="now-card"></div>
+            <div class="row now-nav">
+              <button class="btn sm btn-dark" onclick="move(-1)" aria-label="이전 활동">‹ 이전</button>
               <button class="btn sm" onclick="clearActive()">해제</button>
-              <button class="btn sm btn-dark" onclick="move(1)">다음 ›</button>
+              <button class="btn sm btn-dark" onclick="move(1)" aria-label="다음 활동">다음 ›</button>
             </div>
           </div>
-          <div id="nowCard" class="now-card"></div>
         </div>
 
         <div class="panel tight grow-panel">
@@ -109,8 +109,8 @@
           <div id="itemList" class="item-scroll"></div>
         </div>
 
-        <div class="panel tight">
-          <div class="panel-head"><h3>⚡ 바로 공유하기</h3></div>
+        <details class="panel tight share-panel" id="sharePanel" ontoggle="rememberShare()">
+          <summary><span>⚡ 바로 공유하기</span><span class="muted" id="shareCount"></span></summary>
           <div class="push-row">
             <select id="pushType" class="field sm" onchange="renderPushForm()" aria-label="종류">
               <option value="link">링크</option>
@@ -118,11 +118,12 @@
             </select>
             <input id="pushTitle" class="field sm" maxlength="30" placeholder="제목 (예: 오늘의 노래)" aria-label="제목" />
           </div>
-          <div id="pushUrlBox" class="push-row"><input id="pushUrl" class="field sm" placeholder="https:// 주소" aria-label="주소" /></div>
-          <div id="pushPromptBox" class="push-row hidden"><textarea id="pushPrompt" class="field sm" rows="2" placeholder="학생이 복사할 문장" aria-label="복사할 문장"></textarea></div>
-          <div class="row" style="margin-top:6px"><button class="btn sm btn-primary" onclick="sendPush()">⚡ 공유하기</button></div>
+          <div id="pushUrlBox" class="push-row"><input id="pushUrl" class="field sm" placeholder="https:// 주소" aria-label="주소" />
+            <button class="btn sm btn-primary" onclick="sendPush()">⚡ 공유하기</button></div>
+          <div id="pushPromptBox" class="push-row hidden"><textarea id="pushPrompt" class="field sm" rows="2" placeholder="학생이 복사할 문장" aria-label="복사할 문장"></textarea>
+            <button class="btn sm btn-primary" onclick="sendPush()">⚡ 공유하기</button></div>
           <div id="pushList" class="push-list"></div>
-        </div>
+        </details>
       </div>
 
       <!-- 오른쪽: 학생 현황 + QR, 그 아래 학생 화면 미리보기 -->
