@@ -29,6 +29,16 @@ function getClassIdFromUrl() {
 }
 function isClassIdValid(c) { return /^[A-Za-z0-9_-]{3,60}$/.test(c || ''); }
 
+// ===== 교사가 드래그로 바꾼 순서(시트 반영 전까지 live/orderEdits에 있음)를 덮어써서 보여 줌 =====
+function withEdits(base, edits) {
+  const out = {};
+  Object.entries(base || {}).forEach(([id, v]) => {
+    const e = edits && edits[id];
+    out[id] = e ? Object.assign({}, v, { order: e.order }, e.menuId ? { menuId: e.menuId } : {}) : v;
+  });
+  return out;
+}
+
 // ===== 상태 버튼(AAC) 정의 =====
 const REQUEST_TYPES = {
   help:   { icon: '🙋', cls: 'yellow', fallback: '도와주세요' },

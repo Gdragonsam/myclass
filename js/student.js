@@ -2,7 +2,7 @@
 const S = {
   classId: '', uid: '', sid: '',
   config: {}, students: {}, menus: {}, items: {},
-  state: {}, timer: {}, pushed: {}, focus: {},
+  state: {}, timer: {}, pushed: {}, focus: {}, edits: {},
   focusWasOn: false, lastFocusMsg: '', lastTts: null,
   request: null,
   menuTab: '', localItem: '', guideIdx: {},
@@ -107,6 +107,7 @@ function listenClass() {
   bag.on(P('live/timer'), s => { S.timer = s.val() || {}; tickTimer(); });
   bag.on(P('live/pushed'), s => { S.pushed = s.val() || {}; renderMain(); });
   bag.on(P('live/focus'), s => { S.focus = s.val() || {}; applyFocus(); });
+  bag.on(P('live/orderEdits'), s => { S.edits = s.val() || {}; renderMain(); });
   bag.on(P('content/students'), s => {
     S.students = s.val() || {};
     if (PREVIEW) {
@@ -328,8 +329,8 @@ function onStateChange() {
 }
 function followTeacher() { S.localItem = ''; renderMain(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
 
-function enabledMenus() { return sortedEntries(S.menus).filter(m => m.enabled !== false); }
-function enabledItems(menuId) { return sortedEntries(S.items).filter(i => i.menuId === menuId && i.enabled !== false); }
+function enabledMenus() { return sortedEntries(withEdits(S.menus, S.edits.menus)).filter(m => m.enabled !== false); }
+function enabledItems(menuId) { return sortedEntries(withEdits(S.items, S.edits.items)).filter(i => i.menuId === menuId && i.enabled !== false); }
 
 function teacherItem() {
   if (S.state.activeType === 'item') {

@@ -2,7 +2,7 @@
 const T = {
   classId: '', uid: '', role: '', name: '',
   config: {}, students: {}, menus: {}, items: {},
-  state: {}, timer: {}, pushed: {}, sessions: {}, requests: {}, focus: {},
+  state: {}, timer: {}, pushed: {}, sessions: {}, requests: {}, focus: {}, edits: {},
   knownSent: new Set(), firstReq: true
 };
 const bag = makeListenerBag();
@@ -65,6 +65,7 @@ async function openClass(c) {
   bag.on(P('live/state'), s => { T.state = s.val() || {}; renderNow(); renderItems(); renderToggles(); });
   bag.on(P('live/timer'), s => { T.timer = s.val() || {}; renderTimer(); renderFocus(); });
   bag.on(P('live/focus'), s => { T.focus = s.val() || {}; renderFocus(); });
+  bag.on(P('live/orderEdits'), s => { T.edits = s.val() || {}; renderItems(); renderNow(); renderEditNote(); });
   bag.on(P('live/pushed'), s => { T.pushed = s.val() || {}; renderPushList(); renderNow(); });
   bag.on(P('sessions'), s => { T.sessions = s.val() || {}; renderStudents(); });
   bag.on(P('requests'), s => { T.requests = s.val() || {}; notifyNewRequests(); renderStudents(); });
@@ -77,6 +78,8 @@ async function openClass(c) {
   $('rolePill').textContent = isTeacher() ? '👩‍🏫 교사' : '🤝 지원 인력';
   renderSoundBtn();
   restoreShare();
+  if (!setupDrag.done) { setupDrag(); setupDrag.done = true; }
+  renderEditNote();
   renderQr();
   showView('viewDash');
 }
@@ -87,10 +90,13 @@ function renderHeader() {
 }
 
 // ----- 활동 순서와 진행 -----
+function effMenus() { return withEdits(T.menus, T.edits.menus); }
+function effItems() { return withEdits(T.items, T.edits.items); }
 function sequence() {
   const out = [];
-  sortedEntries(T.menus).filter(m => m.enabled !== false).forEach(m => {
-    sortedEntries(T.items).filter(i => i.menuId === m.id && i.enabled !== false).forEach(i => out.push(Object.assign({ menuName: m.name, menuIcon: m.icon }, i)));
+  const items = sortedEntries(effItems());
+  sortedEntries(effMenus()).filter(m => m.enabled !== false).forEach(m => {
+    items.filter(i => i.menuId === m.id && i.enabled !== false).forEach(i => out.push(Object.assign({ menuName: m.name, menuIcon: m.icon }, i)));
   });
   return out;
 }
@@ -137,13 +143,13 @@ function renderItems() {
     const open = openGroups.has(g.id);
     const hasActive = active && active.menuId === g.id;
     return `<div class="menu-group">
-      <button class="mg-toggle ${hasActive ? 'has-active' : ''}" onclick="toggleGroup('${esc(g.id)}')" aria-expanded="${open}">
+      <button class="mg-toggle ${hasActive ? 'has-active' : ''}" draggable="true" data-menu="${esc(g.id)}" onclick="toggleGroup('${esc(g.id)}')" aria-expanded="${open}" title="끌어서 차시 순서 바꾸기">
         <span class="caret">${open ? '▾' : '▸'}</span><span>${esc(g.icon || '📁')} ${esc(g.name)}</span>
         <span class="cnt">${hasActive ? '● ' : ''}${g.items.length}</span></button>
       ${open ? g.items.map(it => {
         const on = active && active.id === it.id;
-        return `<button class="item-row ${on ? 'on' : ''}" onclick="setActive('item','${esc(it.id)}')">
-          <span class="num">${it.n}</span><span>${esc(it.icon || '⭐')} ${esc(it.name)}</span><span class="type">${TYPE_LABEL[it.type] || ''}</span></button>`;
+        return `<button class="item-row ${on ? 'on' : ''}" draggable="true" data-item="${esc(it.id)}" data-menu="${esc(g.id)}" onclick="setActive('item','${esc(it.id)}')" title="끌어서 순서 바꾸기">
+          <span class="grip" aria-hidden="true">⋮⋮</span><span class="num">${it.n}</span><span>${esc(it.icon || '⭐')} ${esc(it.name)}</span><span class="type">${TYPE_LABEL[it.type] || ''}</span></button>`;
       }).join('') : ''}
     </div>`;
   }).join('');
@@ -151,12 +157,80 @@ function renderItems() {
   if (onRow && onRow.offsetParent) onRow.scrollIntoView({ block: 'nearest' }); // 지금 활동이 목록에서 보이도록
 }
 
+// ----- 활동 순서 드래그 앤 드롭 → live/orderEdits → 시트 스크립트가 1분 안에 시트 표시순서에 기록 -----
+let drag = null;
+function renderEditNote() {
+  const n = Object.keys((T.edits || {}).items || {}).length + Object.keys((T.edits || {}).menus || {}).length;
+  $('editNote').textContent = n ? `순서 바꾼 것 ${n}개 · 시트에 저장 중(1분 안)` : '끌어서 순서를 바꿀 수 있어요';
+  $('editNote').classList.toggle('saving', !!n);
+}
+function clearDropMarks() { document.querySelectorAll('.drop-before,.drop-after,.drop-into').forEach(el => el.classList.remove('drop-before', 'drop-after', 'drop-into')); }
+function dropSide(el, e) { const r = el.getBoundingClientRect(); return e.clientY < r.top + r.height / 2 ? 'before' : 'after'; }
+function setupDrag() {
+  const box = $('itemList');
+  box.addEventListener('dragstart', e => {
+    const row = e.target.closest('[data-item]'), head = e.target.closest('.mg-toggle');
+    if (row) drag = { kind: 'item', id: row.dataset.item };
+    else if (head) drag = { kind: 'menu', id: head.dataset.menu };
+    else return;
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', drag.id); } catch (err) {}
+    (row || head).classList.add('dragging');
+  });
+  box.addEventListener('dragend', () => { drag = null; clearDropMarks(); document.querySelectorAll('.dragging').forEach(el => el.classList.remove('dragging')); });
+  box.addEventListener('dragover', e => {
+    if (!drag) return;
+    const row = e.target.closest('[data-item]'), head = e.target.closest('.mg-toggle');
+    clearDropMarks();
+    if (drag.kind === 'item' && row && row.dataset.item !== drag.id) { e.preventDefault(); row.classList.add('drop-' + dropSide(row, e)); }
+    else if (drag.kind === 'item' && head) { e.preventDefault(); head.classList.add('drop-into'); }
+    else if (drag.kind === 'menu' && head && head.dataset.menu !== drag.id) { e.preventDefault(); head.classList.add('drop-' + dropSide(head, e)); }
+  });
+  box.addEventListener('drop', e => {
+    if (!drag) return;
+    e.preventDefault();
+    const row = e.target.closest('[data-item]'), head = e.target.closest('.mg-toggle');
+    if (drag.kind === 'item' && row) moveItem(drag.id, row.dataset.menu, row.dataset.item, dropSide(row, e));
+    else if (drag.kind === 'item' && head) moveItem(drag.id, head.dataset.menu, null, 'after');
+    else if (drag.kind === 'menu' && head) moveMenu(drag.id, head.dataset.menu, dropSide(head, e));
+    drag = null; clearDropMarks();
+  });
+}
+function moveItem(id, toMenu, targetId, side) {
+  if (!isTeacher()) return;
+  const all = sortedEntries(effItems());
+  const list = all.filter(i => i.menuId === toMenu && i.id !== id).map(i => i.id);
+  let at = targetId ? list.indexOf(targetId) + (side === 'after' ? 1 : 0) : list.length;
+  if (at < 0) at = list.length;
+  list.splice(at, 0, id);
+  const upd = {};
+  list.forEach((iid, k) => {
+    const cur = effItems()[iid] || {};
+    if (iid === id || cur.order !== k + 1 || cur.menuId !== toMenu) upd[`items/${iid}`] = { order: k + 1, menuId: toMenu, at: TS };
+  });
+  if (!Object.keys(upd).length) return;
+  loadOpenGroups(); openGroups.add(toMenu); saveOpenGroups();
+  db.ref(P('live/orderEdits')).update(upd)
+    .then(() => toast(effItems()[id] && T.items[id] && T.items[id].menuId !== toMenu ? '다른 차시로 옮겼어요. 시트에도 곧 반영돼요.' : '순서를 바꿨어요. 시트에도 곧 반영돼요.'))
+    .catch(e => toast('바꾸지 못했어요: ' + e.code));
+}
+function moveMenu(id, targetId, side) {
+  if (!isTeacher()) return;
+  const list = sortedEntries(effMenus()).map(m => m.id).filter(m => m !== id);
+  list.splice(list.indexOf(targetId) + (side === 'after' ? 1 : 0), 0, id);
+  const upd = {};
+  list.forEach((mid, k) => { if ((effMenus()[mid] || {}).order !== k + 1 || mid === id) upd[`menus/${mid}`] = { order: k + 1, at: TS }; });
+  db.ref(P('live/orderEdits')).update(upd)
+    .then(() => toast('차시 순서를 바꿨어요. 시트에도 곧 반영돼요.'))
+    .catch(e => toast('바꾸지 못했어요: ' + e.code));
+}
+
 function renderNow() {
   if (!isTeacher()) return;
   const st = T.state;
   let html = '<div class="m">📡 지금 학생 화면</div><div class="t">해제됨 · 선생님을 기다려요</div>';
   if (st.activeType === 'item' && T.items[st.activeId]) {
-    const it = T.items[st.activeId];
+    const it = effItems()[st.activeId];
     const seq = sequence(), idx = seq.findIndex(i => i.id === st.activeId);
     html = `<div class="m">📡 지금 학생 화면 · ${idx >= 0 ? `${idx + 1} / ${seq.length} · ` : ''}${TYPE_LABEL[it.type] || ''}</div><div class="t">${esc(it.icon || '⭐')} ${esc(it.name)}</div>`;
   } else if (st.activeType === 'push' && T.pushed[st.activeId]) {

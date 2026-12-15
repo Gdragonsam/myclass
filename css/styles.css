@@ -442,3 +442,14 @@ input.field.sm[type=number] { width: 64px; }
 .push-row .btn { flex: none; }
 .t-left .grow-panel { padding-bottom: 8px; }
 @media (max-width: 1099px) { .item-scroll { max-height: 80vh; } }
+
+/* 활동 순서 드래그 앤 드롭 */
+.item-row .grip { color: #CBD5E1; font-size: 12px; letter-spacing: -2px; cursor: grab; }
+.item-row:hover .grip { color: var(--quiet); }
+.item-row.dragging, .mg-toggle.dragging { opacity: .4; }
+.item-row.drop-before, .mg-toggle.drop-before { box-shadow: 0 -3px 0 0 var(--accent); }
+.item-row.drop-after, .mg-toggle.drop-after { box-shadow: 0 3px 0 0 var(--accent); }
+.mg-toggle.drop-into { background: var(--accent-soft); border-color: var(--accent); }
+.mg-toggle[draggable=true] { cursor: grab; }
+.edit-note { font-size: 12px; font-weight: 400; margin-left: 4px; }
+.edit-note.saving { color: #B45309; font-weight: 700; }
