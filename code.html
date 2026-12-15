@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>톡톡 클래스 시트 스크립트</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;800&display=swap">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#F8FAFC;color:#1E293B;font:16px/1.6 'Noto Sans KR',sans-serif}
+.wrap{max-width:1000px;margin:0 auto;padding:28px 16px 60px}
+h1{font-size:28px;margin:0 0 6px}
+.sub{color:#475569;margin:0 0 18px}
+ol{margin:0 0 20px;padding-left:22px} li{margin:4px 0}
+.card{background:#0F1D2E;border-radius:14px;overflow:hidden;margin-bottom:22px}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px 10px 16px;color:#DBE7F3;flex-wrap:wrap}
+.bar b{font-size:16px} .bar span{font-size:13px;opacity:.8}
+button{min-height:44px;padding:0 20px;border:0;border-radius:10px;background:#FF7A1A;color:#fff;font:800 16px 'Noto Sans KR',sans-serif;cursor:pointer}
+button.done{background:#0F8A5F}
+pre{margin:0;padding:16px;max-height:420px;overflow:auto;color:#DBE7F3;font:13px/1.55 ui-monospace,Menlo,Consolas,monospace;border-top:1px solid #22364D}
+.note{background:#FEF3C7;border:2px solid #CA8A04;border-radius:12px;padding:10px 14px;margin:0 0 20px;font-size:15px}
+code{background:#E2E8F0;border-radius:5px;padding:1px 5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>📡 톡톡 클래스 시트 스크립트</h1>
+  <p class="sub">구글 시트의 Apps Script에 붙여넣는 코드예요. 이 페이지는 GitHub 저장소의 최신 코드를 보여 줘요.</p>
+  <ol>
+    <li>아래 <b>Code.gs 복사</b>를 눌러요.</li>
+    <li>구글 시트 → <b>확장 프로그램 → Apps Script</b> → <code>Code.gs</code> 내용을 모두 지우고 붙여넣기 → 저장(⌘+S)</li>
+    <li>구글 시트를 새로고침하고 메뉴 <b>📡 톡톡 클래스 → 🔧 자동 반영 점검·복구</b>를 한 번 눌러요.</li>
+  </ol>
+  <p class="note">「배포」 버튼은 누르지 않아요. 이 스크립트는 시트 안에서만 동작해요.</p>
+  <div class="card">
+    <div class="bar"><div><b>Code.gs</b> <span>537줄</span></div><button type="button" data-copy="c1">📋 Code.gs 복사</button></div>
+    <pre id="c1">/**
+ * 다함께 톡톡 클래스 · 시트 ↔ Firebase 동기화 (1단계)
+ *
+ * - 시트(설정·상단메뉴·하위목록·학생명단)를 고치면 Firebase content/ 에 바로 덮어씁니다.
+ * - Firebase logs/ 에 쌓인 요청 기록을 5분마다 수업로그 시트로 옮깁니다.
+ * - Firebase 접근은 시트 소유자의 OAuth 토큰으로 합니다. (소유자 계정을 Firebase 프로젝트 구성원으로 추가해야 함)
+ */
+
+const SHEETS = {
+  settings: &#x27;설정&#x27;,
+  menus: &#x27;상단메뉴&#x27;,
+  items: &#x27;하위목록&#x27;,
+  students: &#x27;학생명단&#x27;,
+  logs: &#x27;수업로그&#x27;,
+  gallery: &#x27;전시회&#x27;
+};
+const SYNC_SHEETS = [SHEETS.settings, SHEETS.menus, SHEETS.items, SHEETS.students];
+const TZ = &#x27;Asia/Seoul&#x27;;
+
+// ===== 시트 메뉴 =====
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu(&#x27;📡 톡톡 클래스&#x27;)
+    .addItem(&#x27;🔄 전체 다시 보내기&#x27;, &#x27;syncAllFromMenu&#x27;)
+    .addItem(&#x27;📥 수업 로그 지금 가져오기&#x27;, &#x27;pullFromFirebase&#x27;)
+    .addItem(&#x27;📱 학생 접속 주소·학급코드 보기&#x27;, &#x27;showClassInfo&#x27;)
+    .addSeparator()
+    .addItem(&#x27;🚪 모든 학생 로그아웃 (카드 고르기 화면으로)&#x27;, &#x27;logoutAllPick&#x27;)
+    .addItem(&#x27;🚪 모든 학생 로그아웃 (입장코드 화면으로)&#x27;, &#x27;logoutAllClass&#x27;)
+    .addItem(&#x27;🧹 지금 학급 말고 예전 학급 지우기&#x27;, &#x27;cleanupOldClasses&#x27;)
+    .addSeparator()
+    .addItem(&#x27;🔧 자동 반영 점검·복구&#x27;, &#x27;checkAndRepair&#x27;)
+    .addItem(&#x27;⚙️ 처음 설정하기 (시트·트리거 만들기)&#x27;, &#x27;setupInitialSheets&#x27;)
+    .addToUi();
+}
+
+// ===== 처음 설정 =====
+function setupInitialSheets() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  ensureSheet_(ss, SHEETS.settings, [&#x27;항목키&#x27;, &#x27;값&#x27;, &#x27;설명&#x27;], defaultSettings_());
+  ensureSheet_(ss, SHEETS.menus, [&#x27;메뉴ID&#x27;, &#x27;메뉴명&#x27;, &#x27;아이콘&#x27;, &#x27;표시순서&#x27;, &#x27;사용여부&#x27;], defaultMenus_());
+  ensureSheet_(ss, SHEETS.items,
+    [&#x27;버튼ID&#x27;, &#x27;상위메뉴ID&#x27;, &#x27;유형(링크/프롬프트/가이드)&#x27;, &#x27;버튼명&#x27;, &#x27;URL&#x27;, &#x27;복사용프롬프트&#x27;, &#x27;아이콘&#x27;, &#x27;안내문구&#x27;, &#x27;시각자료(이미지URL, 여러 장은 줄바꿈)&#x27;, &#x27;주의팁&#x27;, &#x27;표시순서&#x27;, &#x27;사용여부&#x27;],
+    defaultItems_());
+  ensureSheet_(ss, SHEETS.students, [&#x27;학생ID&#x27;, &#x27;실명(시트에만 보관)&#x27;, &#x27;별명(화면 표시)&#x27;, &#x27;아이콘(이모지)&#x27;, &#x27;실습ID&#x27;, &#x27;실습PW&#x27;, &#x27;소리끄기(기본)&#x27;], defaultStudents_());
+  ensureSheet_(ss, SHEETS.logs, [&#x27;기록시각&#x27;, &#x27;학생ID&#x27;, &#x27;별명&#x27;, &#x27;요청유형&#x27;, &#x27;처리자&#x27;, &#x27;보낸시각&#x27;, &#x27;해결시각&#x27;, &#x27;걸린시간(분)&#x27;], []);
+  ensureSheet_(ss, SHEETS.gallery, [&#x27;작품ID&#x27;, &#x27;학생ID&#x27;, &#x27;작품제목&#x27;, &#x27;작품URL&#x27;, &#x27;표지이미지URL&#x27;, &#x27;칭찬스티커수&#x27;, &#x27;칭찬문장집계&#x27;], []);
+
+  installTriggers_();
+
+  const url = getSetting_(&#x27;FirebaseURL&#x27;);
+  if (!url) {
+    SpreadsheetApp.getUi().alert(&#x27;시트를 만들었어요.\n\n[설정] 시트의 FirebaseURL 값을 넣은 뒤\n메뉴 「📡 톡톡 클래스 → 🔄 전체 다시 보내기」를 눌러 주세요.&#x27;);
+    return;
+  }
+  syncAllFromMenu();
+}
+
+function ensureSheet_(ss, name, headers, rows) {
+  let sh = ss.getSheetByName(name);
+  if (sh) return sh; // 이미 있으면 건드리지 않음
+  sh = ss.insertSheet(name);
+  sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight(&#x27;bold&#x27;).setBackground(&#x27;#EEF2FF&#x27;);
+  sh.setFrozenRows(1);
+  if (rows.length) {
+    // 입장코드처럼 0으로 시작하는 숫자가 사라지지 않게 텍스트로
+    sh.getRange(2, 1, rows.length, headers.length).setNumberFormat(&#x27;@&#x27;).setValues(rows);
+  }
+  sh.autoResizeColumns(1, headers.length);
+  return sh;
+}
+
+function installTriggers_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const names = [&#x27;syncOnEdit&#x27;, &#x27;syncOnChange&#x27;, &#x27;pullFromFirebase&#x27;, &#x27;autoSyncIfChanged&#x27;];
+  ScriptApp.getProjectTriggers().forEach(t =&gt; { if (names.indexOf(t.getHandlerFunction()) &gt;= 0) ScriptApp.deleteTrigger(t); });
+  // 단순 onEdit는 외부 주소 호출이 막혀 있어서 설치형 트리거로 만듭니다.
+  ScriptApp.newTrigger(&#x27;syncOnEdit&#x27;).forSpreadsheet(ss).onEdit().create();
+  ScriptApp.newTrigger(&#x27;syncOnChange&#x27;).forSpreadsheet(ss).onChange().create();
+  ScriptApp.newTrigger(&#x27;pullFromFirebase&#x27;).timeBased().everyMinutes(5).create();
+  // 안전망: 1분마다 시트 내용이 바뀌었는지 보고, 바뀌었으면 앱에 보냄
+  ScriptApp.newTrigger(&#x27;autoSyncIfChanged&#x27;).timeBased().everyMinutes(1).create();
+}
+
+// ===== 기본 데이터 =====
+function defaultSettings_() {
+  const code = String(Math.floor(1000 + Math.random() * 9000));
+  return [
+    [&#x27;학급명&#x27;, &#x27;다함께 톡톡 클래스&#x27;, &#x27;학생·교사 화면 맨 위에 보이는 이름&#x27;],
+    [&#x27;학급키&#x27;, &#x27;myclass&#x27;, &#x27;영문·숫자·밑줄(_)만, 하이픈 불가. firebase-config.js의 CLASS_KEY와 같아야 함&#x27;],
+    [&#x27;입장코드&#x27;, code, &#x27;숫자 4자리. 바꾸면 QR도 바뀜 (전체 다시 보내기 필요)&#x27;],
+    [&#x27;FirebaseURL&#x27;, &#x27;&#x27;, &#x27;예: https://프로젝트ID-default-rtdb.asia-southeast1.firebasedatabase.app&#x27;],
+    [&#x27;학생메뉴표시&#x27;, &#x27;OFF&#x27;, &#x27;처음 시작할 때 학생 메뉴 표시 여부 (수업 중에는 교사 화면에서 바꿈)&#x27;],
+    [&#x27;상태버튼명_도움&#x27;, &#x27;도와주세요&#x27;, &#x27;하단 노란 버튼&#x27;],
+    [&#x27;상태버튼명_완료&#x27;, &#x27;다 했어요&#x27;, &#x27;하단 초록 버튼&#x27;],
+    [&#x27;상태버튼명_휴식&#x27;, &#x27;쉬고 싶어요&#x27;, &#x27;하단 파란 버튼&#x27;],
+    [&#x27;상태버튼명_기기&#x27;, &#x27;기기가 안 돼요&#x27;, &#x27;하단 주황 버튼&#x27;],
+    [&#x27;전시회메뉴명&#x27;, &#x27;우리 반 전시회&#x27;, &#x27;4단계에서 사용&#x27;],
+    [&#x27;TTS사용여부&#x27;, &#x27;OFF&#x27;, &#x27;2단계에서 사용&#x27;]
+  ];
+}
+
+function defaultMenus_() {
+  return [
+    [&#x27;M01&#x27;, &#x27;1~2차시 AI 탐험&#x27;, &#x27;🧭&#x27;, &#x27;1&#x27;, &#x27;ON&#x27;],
+    [&#x27;M02&#x27;, &#x27;3차시 마음 그리기&#x27;, &#x27;🎨&#x27;, &#x27;2&#x27;, &#x27;ON&#x27;],
+    [&#x27;M03&#x27;, &#x27;4~5차시 마음 시화&#x27;, &#x27;🌈&#x27;, &#x27;3&#x27;, &#x27;ON&#x27;],
+    [&#x27;M04&#x27;, &#x27;6~7차시 이야기 구상&#x27;, &#x27;💭&#x27;, &#x27;4&#x27;, &#x27;ON&#x27;],
+    [&#x27;M05&#x27;, &#x27;8~11차시 그림책 제작&#x27;, &#x27;📖&#x27;, &#x27;5&#x27;, &#x27;ON&#x27;],
+    [&#x27;M06&#x27;, &#x27;12차시 북 콘서트&#x27;, &#x27;🎤&#x27;, &#x27;6&#x27;, &#x27;ON&#x27;]
+  ];
+}
+
+function defaultItems_() {
+  // [버튼ID, 상위메뉴ID, 유형, 버튼명, URL, 복사용프롬프트, 아이콘, 안내문구, 시각자료, 주의팁, 표시순서, 사용여부]
+  // URL이 비어 있는 항목은 실제 주소를 넣어 주세요.
+  return [
+    [&#x27;I0101&#x27;, &#x27;M01&#x27;, &#x27;가이드&#x27;, &#x27;크롬 로그인&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;🔑&#x27;, &#x27;선생님과 함께 로그인해요&#x27;, &#x27;&#x27;, &#x27;비밀번호는 친구에게 보여 주지 않아요&#x27;, &#x27;1&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0102&#x27;, &#x27;M01&#x27;, &#x27;링크&#x27;, &#x27;예시 영상 보기&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;🎬&#x27;, &#x27;단군신화 이야기와 AI 노래를 들어요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;2&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0103&#x27;, &#x27;M01&#x27;, &#x27;링크&#x27;, &#x27;Gemini 열기&#x27;, &#x27;https://gemini.google.com&#x27;, &#x27;&#x27;, &#x27;✨&#x27;, &#x27;AI 친구와 이야기해요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;3&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0104&#x27;, &#x27;M01&#x27;, &#x27;프롬프트&#x27;, &#x27;스무고개 주문&#x27;, &#x27;https://gemini.google.com&#x27;,
+      &#x27;나는 초등학생이야. 동물 하나를 생각하고 나와 스무고개 놀이를 해 줘. 한 번에 질문 하나씩, 쉬운 말로 해 줘.&#x27;,
+      &#x27;❓&#x27;, &#x27;주문을 복사해서 Gemini에 붙여 넣어요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;4&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0105&#x27;, &#x27;M01&#x27;, &#x27;링크&#x27;, &#x27;Say What You See&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;👀&#x27;, &#x27;그림을 보고 말로 설명해요&#x27;, &#x27;&#x27;, &#x27;영어로 써야 해요. 번역기를 함께 써요&#x27;, &#x27;5&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0106&#x27;, &#x27;M01&#x27;, &#x27;링크&#x27;, &#x27;파파고 번역기&#x27;, &#x27;https://papago.naver.com&#x27;, &#x27;&#x27;, &#x27;🦜&#x27;, &#x27;한국어를 영어로 바꿔요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;6&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0107&#x27;, &#x27;M01&#x27;, &#x27;링크&#x27;, &#x27;구글 번역기&#x27;, &#x27;https://translate.google.com&#x27;, &#x27;&#x27;, &#x27;🌐&#x27;, &#x27;한국어를 영어로 바꿔요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;7&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0108&#x27;, &#x27;M01&#x27;, &#x27;링크&#x27;, &#x27;패들렛&#x27;, &#x27;https://padlet.com&#x27;, &#x27;&#x27;, &#x27;📌&#x27;, &#x27;내 생각을 붙여요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;8&#x27;, &#x27;ON&#x27;],
+
+    [&#x27;I0201&#x27;, &#x27;M02&#x27;, &#x27;링크&#x27;, &#x27;AutoDraw&#x27;, &#x27;https://www.autodraw.com&#x27;, &#x27;&#x27;, &#x27;✏️&#x27;, &#x27;그리면 AI가 그림을 도와줘요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;1&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0202&#x27;, &#x27;M02&#x27;, &#x27;가이드&#x27;, &#x27;AutoDraw 따라 하기&#x27;, &#x27;https://www.autodraw.com&#x27;, &#x27;&#x27;, &#x27;🪜&#x27;, &#x27;한 단계씩 따라 해요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;2&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0203&#x27;, &#x27;M02&#x27;, &#x27;링크&#x27;, &#x27;그림일기 공유 보드&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;🖼️&#x27;, &#x27;내 그림을 친구들과 나눠요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;3&#x27;, &#x27;ON&#x27;],
+
+    [&#x27;I0301&#x27;, &#x27;M03&#x27;, &#x27;링크&#x27;, &#x27;부웅 퀴즈&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;🚗&#x27;, &#x27;퀴즈를 풀어요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;1&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0302&#x27;, &#x27;M03&#x27;, &#x27;링크&#x27;, &#x27;Gemini 열기&#x27;, &#x27;https://gemini.google.com&#x27;, &#x27;&#x27;, &#x27;✨&#x27;, &#x27;AI 친구와 시를 써요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;2&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0303&#x27;, &#x27;M03&#x27;, &#x27;프롬프트&#x27;, &#x27;동시 주문&#x27;, &#x27;https://gemini.google.com&#x27;,
+      &#x27;우리 반 친구와 함께 노는 날에 대한 짧고 따뜻한 동시를 4줄로 써 줘. 초등학생이 읽기 쉬운 말로 써 줘.&#x27;,
+      &#x27;📝&#x27;, &#x27;주문을 복사해서 붙여 넣어요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;3&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0304&#x27;, &#x27;M03&#x27;, &#x27;프롬프트&#x27;, &#x27;수채화 그림 주문&#x27;, &#x27;https://gemini.google.com&#x27;,
+      &#x27;따뜻한 수채화 그림을 그려 줘. 웃고 있는 아이와 강아지가 꽃밭을 걷는 모습, 밝은 색, 부드러운 느낌.&#x27;,
+      &#x27;🖌️&#x27;, &#x27;주문을 복사해서 붙여 넣어요&#x27;, &#x27;&#x27;, &#x27;무서운 말, 친구를 놀리는 말, 유명한 캐릭터 이름은 쓰지 않아요&#x27;, &#x27;4&#x27;, &#x27;ON&#x27;],
+
+    [&#x27;I0401&#x27;, &#x27;M04&#x27;, &#x27;링크&#x27;, &#x27;캔바 열기&#x27;, &#x27;https://www.canva.com&#x27;, &#x27;&#x27;, &#x27;🧩&#x27;, &#x27;캐릭터를 만들어요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;1&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0402&#x27;, &#x27;M04&#x27;, &#x27;가이드&#x27;, &#x27;감정의 시간여행 규칙&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;🎲&#x27;, &#x27;보드게임 규칙을 그림으로 봐요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;2&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0403&#x27;, &#x27;M04&#x27;, &#x27;프롬프트&#x27;, &#x27;동화책 개요 주문&#x27;, &#x27;https://gemini.google.com&#x27;,
+      &#x27;주인공은 마음이 따뜻한 아이야. 친구를 도와주는 이야기를 12페이지 그림책으로 만들려고 해. 한 페이지에 한두 문장씩, 쉬운 말로 개요를 써 줘.&#x27;,
+      &#x27;📚&#x27;, &#x27;주문을 복사해서 붙여 넣어요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;3&#x27;, &#x27;ON&#x27;],
+
+    [&#x27;I0501&#x27;, &#x27;M05&#x27;, &#x27;링크&#x27;, &#x27;그림책 템플릿&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;📗&#x27;, &#x27;캔바 그림책 틀을 열어요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;1&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0502&#x27;, &#x27;M05&#x27;, &#x27;가이드&#x27;, &#x27;표지·캐릭터·말풍선&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;🪜&#x27;, &#x27;한 단계씩 따라 해요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;2&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0503&#x27;, &#x27;M05&#x27;, &#x27;가이드&#x27;, &#x27;Magic Write·Magic Media&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;🪄&#x27;, &#x27;캔바 AI 도구 쓰는 법&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;3&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0504&#x27;, &#x27;M05&#x27;, &#x27;링크&#x27;, &#x27;SUNO 노래 만들기&#x27;, &#x27;https://suno.com&#x27;, &#x27;&#x27;, &#x27;🎵&#x27;, &#x27;그림책 노래를 만들어요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;4&#x27;, &#x27;ON&#x27;],
+
+    [&#x27;I0601&#x27;, &#x27;M06&#x27;, &#x27;링크&#x27;, &#x27;우리 반 전시회&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;🖼️&#x27;, &#x27;친구들의 그림책을 봐요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;1&#x27;, &#x27;ON&#x27;],
+    [&#x27;I0602&#x27;, &#x27;M06&#x27;, &#x27;가이드&#x27;, &#x27;칭찬 남기기&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;💌&#x27;, &#x27;친구 작품에 칭찬을 골라요&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;2&#x27;, &#x27;ON&#x27;]
+  ];
+}
+
+function defaultStudents_() {
+  return [
+    [&#x27;S01&#x27;, &#x27;&#x27;, &#x27;해님&#x27;, &#x27;🌞&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;OFF&#x27;],
+    [&#x27;S02&#x27;, &#x27;&#x27;, &#x27;토끼&#x27;, &#x27;🐰&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;OFF&#x27;],
+    [&#x27;S03&#x27;, &#x27;&#x27;, &#x27;고래&#x27;, &#x27;🐳&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;OFF&#x27;],
+    [&#x27;S04&#x27;, &#x27;&#x27;, &#x27;별님&#x27;, &#x27;⭐&#x27;, &#x27;&#x27;, &#x27;&#x27;, &#x27;OFF&#x27;]
+  ];
+}
+
+// ===== 설정 읽기 =====
+function readSettings_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.settings);
+  const map = {};
+  if (!sh) return map;
+  const vals = sh.getDataRange().getValues();
+  for (let i = 1; i &lt; vals.length; i++) {
+    const k = String(vals[i][0] || &#x27;&#x27;).trim();
+    if (k) map[k] = vals[i][1];
+  }
+  return map;
+}
+function getSetting_(key) { const v = readSettings_()[key]; return v === undefined || v === null ? &#x27;&#x27; : String(v).trim(); }
+
+function classId_(s) {
+  s = s || readSettings_();
+  const key = String(s[&#x27;학급키&#x27;] || &#x27;myclass&#x27;).trim().replace(/[^A-Za-z0-9_]/g, &#x27;&#x27;);
+  const code = String(s[&#x27;입장코드&#x27;] || &#x27;&#x27;).trim().replace(/\D/g, &#x27;&#x27;).padStart(4, &#x27;0&#x27;).slice(-4);
+  if (!key) throw new Error(&#x27;설정 시트의 학급키를 영문·숫자로 넣어 주세요.&#x27;);
+  return key + &#x27;-&#x27; + code;
+}
+
+function isOn_(v, def) {
+  if (v === true) return true;
+  if (v === false) return false;
+  const t = String(v === undefined || v === null ? &#x27;&#x27; : v).trim();
+  if (!t) return def;
+  return /^(on|o|y|yes|true|사용|켬|예)$/i.test(t);
+}
+// 표시순서가 비어 있거나 숫자가 아니면 시트의 줄 순서(아래일수록 뒤)를 씀
+function orderOf_(v, rowIndex) {
+  const n = Number(String(v === undefined || v === null ? &#x27;&#x27; : v).trim());
+  return String(v || &#x27;&#x27;).trim() !== &#x27;&#x27; &amp;&amp; !isNaN(n) ? n : 1000 + rowIndex;
+}
+function key_(v) { return String(v || &#x27;&#x27;).trim().replace(/[.#$\[\]\/]/g, &#x27;_&#x27;); }
+const TYPE_MAP = { &#x27;링크&#x27;: &#x27;link&#x27;, &#x27;프롬프트&#x27;: &#x27;prompt&#x27;, &#x27;가이드&#x27;: &#x27;guide&#x27;, link: &#x27;link&#x27;, prompt: &#x27;prompt&#x27;, guide: &#x27;guide&#x27; };
+
+// ===== 시트 → Firebase content 만들기 =====
+function buildContent_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const s = readSettings_();
+  const content = {
+    config: {
+      className: String(s[&#x27;학급명&#x27;] || &#x27;다함께 톡톡 클래스&#x27;),
+      labels: {
+        help: String(s[&#x27;상태버튼명_도움&#x27;] || &#x27;도와주세요&#x27;),
+        done: String(s[&#x27;상태버튼명_완료&#x27;] || &#x27;다 했어요&#x27;),
+        rest: String(s[&#x27;상태버튼명_휴식&#x27;] || &#x27;쉬고 싶어요&#x27;),
+        device: String(s[&#x27;상태버튼명_기기&#x27;] || &#x27;기기가 안 돼요&#x27;)
+      },
+      galleryName: String(s[&#x27;전시회메뉴명&#x27;] || &#x27;우리 반 전시회&#x27;),
+      tts: isOn_(s[&#x27;TTS사용여부&#x27;], false)
+    },
+    menus: {}, items: {}, students: {},
+    version: Date.now()
+  };
+
+  rows_(ss, SHEETS.menus).forEach((r, i) =&gt; {
+    const id = key_(r[0]);
+    if (!id) return;
+    content.menus[id] = { name: String(r[1] || id), icon: String(r[2] || &#x27;&#x27;), order: orderOf_(r[3], i), enabled: isOn_(r[4], true) };
+  });
+
+  rows_(ss, SHEETS.items).forEach((r, i) =&gt; {
+    const id = key_(r[0]);
+    if (!id) return;
+    content.items[id] = {
+      menuId: key_(r[1]),
+      type: TYPE_MAP[String(r[2] || &#x27;&#x27;).trim()] || &#x27;link&#x27;,
+      name: String(r[3] || id),
+      url: String(r[4] || &#x27;&#x27;).trim(),
+      prompt: String(r[5] || &#x27;&#x27;),
+      icon: String(r[6] || &#x27;&#x27;),
+      note: String(r[7] || &#x27;&#x27;),
+      images: String(r[8] || &#x27;&#x27;).split(/\r?\n/).map(x =&gt; x.trim()).filter(x =&gt; /^https?:\/\//i.test(x)),
+      tip: String(r[9] || &#x27;&#x27;),
+      order: orderOf_(r[10], i),
+      enabled: isOn_(r[11], true)
+    };
+  });
+
+  rows_(ss, SHEETS.students).forEach((r, i) =&gt; {
+    const id = key_(r[0]);
+    if (!id) return;
+    // 실명(r[1])과 실습 계정(r[4], r[5])은 Firebase로 보내지 않습니다.
+    content.students[id] = { nick: String(r[2] || (&#x27;학생&#x27; + (i + 1))), icon: String(r[3] || &#x27;🙂&#x27;), mute: isOn_(r[6], false), order: i + 1 };
+  });
+
+  return { content, settings: s };
+}
+
+function rows_(ss, name) {
+  const sh = ss.getSheetByName(name);
+  if (!sh || sh.getLastRow() &lt; 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+}
+
+// ===== 동기화 =====
+function syncAll() {
+  const built = buildContent_();
+  const cid = classId_(built.settings);
+  fb_(&#x27;put&#x27;, `classes/${cid}/content`, built.content);
+  // 학급키·입장코드를 바꿨으면 예전 학급을 정리해서 반이 두 개로 늘지 않게 함
+  const props = PropertiesService.getScriptProperties();
+  const last = props.getProperty(&#x27;LAST_CLASS_ID&#x27;);
+  if (last &amp;&amp; last !== cid) {
+    try { retireClass_(last); } catch (e) { console.error(&#x27;예전 학급 정리 실패&#x27;, e); }
+  }
+  props.setProperty(&#x27;LAST_CLASS_ID&#x27;, cid);
+  props.setProperty(&#x27;LAST_DIGEST&#x27;, sheetDigest_());
+  props.setProperty(&#x27;LAST_SYNC_AT&#x27;, String(Date.now()));
+  // 수업 상태가 아직 없으면 기본값 만들기 (수업 중 상태는 덮어쓰지 않음)
+  const state = fb_(&#x27;get&#x27;, `classes/${cid}/live/state`);
+  if (!state) fb_(&#x27;put&#x27;, `classes/${cid}/live/state`, { activeType: &#x27;none&#x27;, activeId: &#x27;&#x27;, showMenu: isOn_(built.settings[&#x27;학생메뉴표시&#x27;], false) });
+  return cid;
+}
+
+function syncAllFromMenu() {
+  try {
+    const cid = syncAll();
+    SpreadsheetApp.getActiveSpreadsheet().toast(`학급코드 ${cid} 로 보냈어요.`, &#x27;📡 톡톡 클래스&#x27;, 5);
+  } catch (e) {
+    SpreadsheetApp.getUi().alert(&#x27;보내지 못했어요.\n\n&#x27; + e.message);
+  }
+}
+
+function syncWithLock_() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return;
+  try {
+    Utilities.sleep(300); // 연속 입력을 한 번에 모으기
+    syncAll();
+  } catch (e) {
+    console.error(e);
+    try { SpreadsheetApp.getActiveSpreadsheet().toast(&#x27;앱에 반영하지 못했어요: &#x27; + e.message, &#x27;⚠️ 톡톡 클래스&#x27;, 8); } catch (ignore) {}
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// 시트(설정·상단메뉴·하위목록·학생명단) 내용의 지문
+function sheetDigest_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const text = SYNC_SHEETS.map(n =&gt; {
+    const sh = ss.getSheetByName(n);
+    return sh ? JSON.stringify(sh.getDataRange().getDisplayValues()) : &#x27;&#x27;;
+  }).join(&#x27;§&#x27;);
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, text, Utilities.Charset.UTF_8));
+}
+
+// 1분마다 실행: 마지막으로 보낸 뒤 시트가 바뀌었으면 보냄
+function autoSyncIfChanged() {
+  if (!getSetting_(&#x27;FirebaseURL&#x27;)) return;
+  // 교사 화면에서 드래그로 바꾼 순서가 있으면 먼저 시트에 기록하고 보냄
+  try { if (applyOrderEdits_()) return; } catch (e) { console.error(&#x27;순서 반영 실패&#x27;, e); }
+  const last = PropertiesService.getScriptProperties().getProperty(&#x27;LAST_DIGEST&#x27;);
+  if (last &amp;&amp; last === sheetDigest_()) return;
+  syncWithLock_();
+}
+
+// ===== 교사 화면 드래그 순서 → 시트 표시순서(·상위메뉴ID) =====
+// live/orderEdits = { items: {버튼ID: {order, menuId, at}}, menus: {메뉴ID: {order, at}} }
+function applyOrderEdits_() {
+  const cid = classId_();
+  const edits = fb_(&#x27;get&#x27;, `classes/${cid}/live/orderEdits`);
+  if (!edits || (!edits.items &amp;&amp; !edits.menus)) return false;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return false;
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let changed = 0;
+    const writeCol = (sheetName, map, orderCol, menuCol) =&gt; {
+      const sh = ss.getSheetByName(sheetName);
+      if (!sh || sh.getLastRow() &lt; 2 || !map) return;
+      const ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(r =&gt; key_(r[0]));
+      Object.keys(map).forEach(id =&gt; {
+        const i = ids.indexOf(id);
+        if (i &lt; 0) return;
+        const e = map[id] || {};
+        if (e.order !== undefined) { sh.getRange(i + 2, orderCol).setValue(String(e.order)); changed++; }
+        if (menuCol &amp;&amp; e.menuId) sh.getRange(i + 2, menuCol).setValue(String(e.menuId));
+      });
+    };
+    writeCol(SHEETS.items, edits.items, 11, 2);   // K열 표시순서, B열 상위메뉴ID
+    writeCol(SHEETS.menus, edits.menus, 4, 0);    // D열 표시순서
+    SpreadsheetApp.flush();
+    syncAll();
+    // 시트에 기록한 것만 지움 (그 사이 교사가 또 바꾼 것은 남겨 둠)
+    const now = fb_(&#x27;get&#x27;, `classes/${cid}/live/orderEdits`) || {};
+    const del = {};
+    [&#x27;items&#x27;, &#x27;menus&#x27;].forEach(kind =&gt; {
+      Object.keys(edits[kind] || {}).forEach(id =&gt; {
+        const a = (edits[kind][id] || {}).at, b = ((now[kind] || {})[id] || {}).at;
+        if (a === b) del[`${kind}/${id}`] = null;
+      });
+    });
+    if (Object.keys(del).length) fb_(&#x27;patch&#x27;, `classes/${cid}/live/orderEdits`, del);
+    return changed &gt; 0;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// 설치형 onEdit: 셀을 고치면 실행
+function syncOnEdit(e) {
+  const name = e &amp;&amp; e.range ? e.range.getSheet().getName() : &#x27;&#x27;;
+  if (SYNC_SHEETS.indexOf(name) &lt; 0) return;
+  syncWithLock_();
+}
+
+// 설치형 onChange: 행 삽입·삭제, 정렬 등 onEdit가 놓치는 변경
+function syncOnChange(e) {
+  const t = e &amp;&amp; e.changeType;
+  if (!t || t === &#x27;EDIT&#x27;) return; // 일반 수정은 syncOnEdit가 처리
+  syncWithLock_();
+}
+
+// ===== Firebase → 수업로그 시트 =====
+function pullFromFirebase() {
+  let cid;
+  try { cid = classId_(); } catch (e) { return; }
+  if (!getSetting_(&#x27;FirebaseURL&#x27;)) return;
+  pullLogsFor_(cid);
+  cleanStaleSessions_(cid);
+}
+
+// 한 학급의 해결된 요청 기록을 수업로그 시트로 옮기고 Firebase에서 지움
+function pullLogsFor_(cid) {
+  const logs = fb_(&#x27;get&#x27;, `classes/${cid}/logs`);
+  if (!logs) return;
+  const labels = { help: &#x27;도움&#x27;, done: &#x27;완료&#x27;, rest: &#x27;휴식&#x27;, device: &#x27;기기&#x27; };
+  const fmtTime = ms =&gt; ms ? Utilities.formatDate(new Date(ms), TZ, &#x27;yyyy-MM-dd HH:mm:ss&#x27;) : &#x27;&#x27;;
+  const entries = Object.keys(logs).map(k =&gt; Object.assign({ _k: k }, logs[k])).sort((a, b) =&gt; (a.solvedAt || 0) - (b.solvedAt || 0));
+  const rows = entries.map(l =&gt; [
+    fmtTime(Date.now()), l.sid || &#x27;&#x27;, l.nick || &#x27;&#x27;, labels[l.type] || l.type || &#x27;&#x27;, l.seenBy || &#x27;&#x27;,
+    fmtTime(l.sentAt), fmtTime(l.solvedAt),
+    l.sentAt &amp;&amp; l.solvedAt ? Math.round((l.solvedAt - l.sentAt) / 6000) / 10 : &#x27;&#x27;
+  ]);
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEETS.logs);
+  if (!sh) return;
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+  // 옮긴 기록은 Firebase에서 지움
+  const del = {};
+  entries.forEach(l =&gt; { del[l._k] = null; });
+  fb_(&#x27;patch&#x27;, `classes/${cid}/logs`, del);
+}
+
+// 꺼진 기기의 접속 기록(online:false)과 12시간 넘은 기록 지우기
+function cleanStaleSessions_(cid) {
+  const sessions = fb_(&#x27;get&#x27;, `classes/${cid}/sessions`);
+  if (!sessions) return 0;
+  const limit = Date.now() - 12 * 60 * 60 * 1000;
+  const del = {};
+  Object.keys(sessions).forEach(uid =&gt; {
+    const x = sessions[uid] || {};
+    if (!x.sid || x.online === false || (x.joinedAt &amp;&amp; x.joinedAt &lt; limit)) del[uid] = null;
+  });
+  const n = Object.keys(del).length;
+  if (n) fb_(&#x27;patch&#x27;, `classes/${cid}/sessions`, del);
+  return n;
+}
+
+// 예전 학급: 남은 로그는 시트로 옮기고, 학생 기기는 입장코드 화면으로 보낸 뒤 지움
+function retireClass_(cid) {
+  if (!cid) return;
+  try { pullLogsFor_(cid); } catch (e) { console.error(e); }
+  fb_(&#x27;delete&#x27;, `classes/${cid}`);
+}
+
+// ===== 모든 학생 로그아웃 (시트 메뉴에서도 가능) =====
+function logoutAllPick() { logoutAll_(&#x27;pick&#x27;); }
+function logoutAllClass() { logoutAll_(&#x27;class&#x27;); }
+function logoutAll_(mode) {
+  const ui = SpreadsheetApp.getUi();
+  try {
+    const cid = classId_();
+    const label = mode === &#x27;class&#x27; ? &#x27;입장코드 화면으로 (반에서 나가기)&#x27; : &#x27;카드 고르기 화면으로&#x27;;
+    if (ui.alert(&#x27;🚪 모든 학생 로그아웃&#x27;, `학급 ${cid} 의 모든 학생을 ${label} 보낼까요?\n남은 도움 요청과 접속 기록도 지워져요.`, ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
+    fb_(&#x27;delete&#x27;, `classes/${cid}/requests`);
+    fb_(&#x27;patch&#x27;, `classes/${cid}/live/state`, { logout: { at: { &#x27;.sv&#x27;: &#x27;timestamp&#x27; }, mode: mode } });
+    fb_(&#x27;delete&#x27;, `classes/${cid}/sessions`);
+    SpreadsheetApp.getActiveSpreadsheet().toast(&#x27;모든 학생을 로그아웃했어요.&#x27;, &#x27;🚪 톡톡 클래스&#x27;, 5);
+  } catch (e) {
+    ui.alert(&#x27;로그아웃하지 못했어요.\n\n&#x27; + e.message);
+  }
+}
+
+// ===== 예전 학급 지우기: 지금 설정(학급키-입장코드)과 다른 학급을 모두 정리 =====
+function cleanupOldClasses() {
+  const ui = SpreadsheetApp.getUi();
+  try {
+    const cid = classId_();
+    const all = fb_(&#x27;get&#x27;, &#x27;classes&#x27;, undefined, &#x27;shallow=true&#x27;) || {};
+    const old = Object.keys(all).filter(k =&gt; k !== cid);
+    if (!old.length) { ui.alert(`지금 학급(${cid}) 하나만 있어요. 지울 학급이 없어요.`); return; }
+    const msg = `지금 학급: ${cid}\n\n아래 학급을 지울까요? 남은 수업 로그는 시트로 옮긴 뒤 지워요.\n그 학급에 들어가 있던 학생 기기는 입장코드 화면으로 돌아가요.\n\n- ${old.join(&#x27;\n- &#x27;)}`;
+    if (ui.alert(&#x27;🧹 예전 학급 지우기&#x27;, msg, ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
+    old.forEach(retireClass_);
+    PropertiesService.getScriptProperties().setProperty(&#x27;LAST_CLASS_ID&#x27;, cid);
+    const n = cleanStaleSessions_(cid);
+    ui.alert(`정리했어요.\n지운 학급: ${old.join(&#x27;, &#x27;)}\n지금 학급의 꺼진 기기 기록 ${n}개도 지웠어요.`);
+  } catch (e) {
+    ui.alert(&#x27;정리하지 못했어요.\n\n&#x27; + e.message);
+  }
+}
+
+// ===== 자동 반영 점검·복구 =====
+function checkAndRepair() {
+  const ui = SpreadsheetApp.getUi();
+  const lines = [];
+  try {
+    installTriggers_();
+    const names = ScriptApp.getProjectTriggers().map(t =&gt; t.getHandlerFunction());
+    lines.push(&#x27;✅ 자동 반영 트리거 다시 설치: &#x27; + names.join(&#x27;, &#x27;));
+    const cid = syncAll();
+    const sent = fb_(&#x27;get&#x27;, `classes/${cid}/content/items`, undefined, &#x27;shallow=true&#x27;) || {};
+    lines.push(`✅ 학급 ${cid} 로 지금 보냄 (하위 항목 ${Object.keys(sent).length}개)`);
+
+    // 하위목록 점검
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const menuIds = rows_(ss, SHEETS.menus).map(r =&gt; key_(r[0])).filter(Boolean);
+    const seen = {};
+    const warn = [];
+    rows_(ss, SHEETS.items).forEach((r, i) =&gt; {
+      const row = i + 2, id = key_(r[0]);
+      if (!id) { if (r.some(c =&gt; String(c).trim() !== &#x27;&#x27;)) warn.push(`${row}행: 버튼ID가 비어 있어 앱에 안 나와요`); return; }
+      if (seen[id]) warn.push(`${row}행 ${id}: 버튼ID가 ${seen[id]}행과 겹쳐요 (아래 줄이 위 줄을 덮어써요)`);
+      seen[id] = row;
+      const mid = key_(r[1]);
+      if (menuIds.indexOf(mid) &lt; 0) warn.push(`${row}행 ${id}: 상위메뉴ID &quot;${r[1]}&quot;가 상단메뉴 시트에 없어서 앱에 안 나와요`);
+      if (!isOn_(r[11], true)) warn.push(`${row}행 ${id}: 사용여부가 &quot;${r[11]}&quot;라서 꺼져 있어요 (ON이면 보임)`);
+      if (!String(r[3] || &#x27;&#x27;).trim()) warn.push(`${row}행 ${id}: 버튼명이 비어 있어요`);
+      if (String(r[10] || &#x27;&#x27;).trim() === &#x27;&#x27;) warn.push(`${row}행 ${id}: 표시순서가 비어 있어 시트 줄 순서대로 맨 뒤에 놓여요`);
+    });
+    lines.push(warn.length ? &#x27;\n⚠️ 하위목록에서 확인할 것\n- &#x27; + warn.slice(0, 15).join(&#x27;\n- &#x27;) + (warn.length &gt; 15 ? `\n… 외 ${warn.length - 15}개` : &#x27;&#x27;) : &#x27;✅ 하위목록 문제 없음&#x27;);
+    lines.push(&#x27;\n이제 셀을 고치면 몇 초 안에, 늦어도 1분 안에 앱에 반영돼요.&#x27;);
+    ui.alert(&#x27;🔧 자동 반영 점검 결과&#x27;, lines.join(&#x27;\n&#x27;), ui.ButtonSet.OK);
+  } catch (e) {
+    ui.alert(&#x27;🔧 자동 반영 점검&#x27;, lines.join(&#x27;\n&#x27;) + &#x27;\n\n❌ 문제가 있어요: &#x27; + e.message, ui.ButtonSet.OK);
+  }
+}
+
+// ===== 안내 =====
+function showClassInfo() {
+  const cid = classId_();
+  const s = readSettings_();
+  SpreadsheetApp.getUi().alert(
+    `학급코드: ${cid}\n입장코드(학생용 숫자): ${String(s[&#x27;입장코드&#x27;] || &#x27;&#x27;)}\n\n` +
+    `학생 주소: https://(GitHub아이디).github.io/(저장소이름)/?c=${cid}\n` +
+    `교사 주소: https://(GitHub아이디).github.io/(저장소이름)/teacher.html?c=${cid}\n\n` +
+    `교사 화면에 로그인하면 QR이 자동으로 만들어져요.`);
+}
+
+// ===== Firebase REST =====
+function fb_(method, path, body, query) {
+  const base = getSetting_(&#x27;FirebaseURL&#x27;).replace(/\/+$/, &#x27;&#x27;);
+  if (!/^https:\/\//.test(base)) throw new Error(&#x27;설정 시트에 FirebaseURL(https://…)을 넣어 주세요.&#x27;);
+  const url = `${base}/${path}.json?access_token=${encodeURIComponent(ScriptApp.getOAuthToken())}${query ? &#x27;&amp;&#x27; + query : &#x27;&#x27;}`;
+  const opt = { method: method, contentType: &#x27;application/json&#x27;, muteHttpExceptions: true };
+  if (body !== undefined) opt.payload = JSON.stringify(body);
+  const res = UrlFetchApp.fetch(url, opt);
+  const code = res.getResponseCode();
+  const text = res.getContentText();
+  if (code &gt;= 300) {
+    if (code === 401 || code === 403) throw new Error(&#x27;Firebase 권한이 없어요. 시트 소유자 계정을 Firebase 프로젝트 구성원(편집자)으로 추가했는지 확인해 주세요. (&#x27; + code + &#x27;)&#x27;);
+    throw new Error(&#x27;Firebase 오류 &#x27; + code + &#x27;: &#x27; + text.slice(0, 200));
+  }
+  return text ? JSON.parse(text) : null;
+}
+</pre>
+  </div>
+  <div class="card">
+    <div class="bar"><div><b>appsscript.json</b> <span>처음 설치할 때만 필요</span></div><button type="button" data-copy="c2">📋 복사</button></div>
+    <pre id="c2">{
+  &quot;timeZone&quot;: &quot;Asia/Seoul&quot;,
+  &quot;exceptionLogging&quot;: &quot;STACKDRIVER&quot;,
+  &quot;runtimeVersion&quot;: &quot;V8&quot;,
+  &quot;oauthScopes&quot;: [
+    &quot;https://www.googleapis.com/auth/spreadsheets&quot;,
+    &quot;https://www.googleapis.com/auth/script.external_request&quot;,
+    &quot;https://www.googleapis.com/auth/script.scriptapp&quot;,
+    &quot;https://www.googleapis.com/auth/script.container.ui&quot;,
+    &quot;https://www.googleapis.com/auth/firebase.database&quot;,
+    &quot;https://www.googleapis.com/auth/userinfo.email&quot;
+  ]
+}
+</pre>
+  </div>
+</div>
+<script>
+{
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('button[data-copy]');
+    if (!b) return;
+    const text = document.getElementById(b.dataset.copy).textContent;
+    const label = b.textContent;
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (err) {
+      const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.top = '-1000px';
+      document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch (e2) {} ta.remove();
+    }
+    b.textContent = ok ? '✔ 복사됐어요' : '복사가 안 돼요. 코드를 길게 눌러 선택하세요';
+    b.classList.toggle('done', ok);
+    setTimeout(() => { b.textContent = label; b.classList.remove('done'); }, 2000);
+  });
+}
+</script>
+</body>
+</html>
